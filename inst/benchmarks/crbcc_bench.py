@@ -82,6 +82,7 @@ from bench import (
     Benchmark,
     FixedRuns,
     Fingerprint,
+    GeomeanComparisonSummary,
     InvocationResult,
     Metric,
     NoDetection,
@@ -291,11 +292,17 @@ def suites(params: Params):
 
 
 if __name__ == "__main__":
-    # The probes write the "# key: value" lines of the CSV.
+    # The probes write the "# key: value" lines of the CSV. At the end of a
+    # run, and for the subcommand show, the summary compares the compilers.
+    # For each suite and metric, it gives the geometric mean over the packages
+    # of the time ratio. For the metric compile, the time of a package is the
+    # median of its closure times. Thus this value is not the compile speedup
+    # of the report, which is a geometric mean over the closures.
     app = (
         bench_app("Benchmarks of crbcc and the GNU R byte-code compiler", params=Params)
         .generator(suites)
         .with_probe(lambda params: SystemProbe() & RProbe(params.commit))
+        .with_summary(GeomeanComparisonSummary(axis="compiler"))
     )
     # app.main() exits with 0 also if a run is a failure. Thus use
     # app.run_cli(), which gives the report.
