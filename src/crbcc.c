@@ -1980,6 +1980,10 @@ static bool names_contain(NamesList names, const char *name) {
 // Adds the symbol name of name to vars. union_sets() compares the pointers.
 static void add_local(Arena *arena, NamesList *vars, const char *name) {
   const char *v = CHAR(PRINTNAME(Rf_install(name)));
+  // If vars has the name, union_sets() only makes a copy of vars. The arena
+  // does not release a block, thus do not make this copy.
+  for (int i = 0; i < vars->count; i++)
+    if (vars->vars[i] == v) return;
   NamesList one = { (const char **) arena_alloc(arena, 1, sizeof(const char *)), 1 };
   one.vars[0] = v;
   *vars = union_sets(arena, *vars, one);
