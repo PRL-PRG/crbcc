@@ -586,9 +586,11 @@ static const char *safe_stats_internals[] = {
 #define ARENA_MAX 1024
 
 static void *arena_alloc(Arena *arena, size_t n, size_t size) {
-  size_t bytes = (n * size + 15) & ~(size_t) 15;
-  if (bytes > ARENA_MAX)
+  // Compare n before the multiplication. Thus n * size cannot overflow, and
+  // R_alloc() gives the error for a negative or a very large n.
+  if (n > ARENA_MAX / size)
     return R_alloc(n, size);
+  size_t bytes = (n * size + 15) & ~(size_t) 15;
   if (bytes > arena->left) {
     arena->next = R_alloc(ARENA_CHUNK, 1);
     arena->left = ARENA_CHUNK;
@@ -2153,7 +2155,7 @@ NamesList extract_names(Arena *arena, SEXP forms) {
   if (forms == R_NilValue || Rf_length(forms) == 0)
     return empty;
 
-  NamesList vars = { (const char **) arena_alloc(arena, sizeof(const char *), Rf_length(forms)), Rf_length(forms) };
+  NamesList vars = { (const char **) arena_alloc(arena, Rf_length(forms), sizeof(const char *)), Rf_length(forms) };
 
   int count = 0;
   SEQ_ALONG(iter, forms) {
