@@ -81,11 +81,17 @@ mean of the closure speedups. The speedup of a closure is its GNU R time
 divided by its crbcc time.
 
 At the end of a run, `crbcc_bench.py` writes a summary with a different
-speedup. For each suite and metric, the summary gives the geometric mean over
-the packages of the time ratio of the two compilers. For the metric
-`compile`, the time of a package is the median of its closure times. The `±`
-value shows the spread of the closure times, not the measurement noise. The
-metric `elapsed` is the wall time of the R process of a package.
+speedup. The summary gives the geometric mean over the packages of the time
+ratio of the two compilers, for two metrics of the suite `compile`:
+
+- **total**: the sum of the compile times of the closures in one timed pass.
+  The `±` value comes from the differences between the timed passes.
+- **elapsed**: the wall time of the R process of a package. It has one run,
+  thus it has no `±` value.
+
+The summary does not use the metric `compile`, which has one value for each
+closure. The spread of these values shows the differences between the
+closures, not the measurement noise.
 
 ## The image
 
