@@ -998,7 +998,9 @@ static bool fold_cannot_signal(SEXP fun, SEXP args) {
     }
   }
 
-  return !arith || n == 1 || n == 2;
+  // Only + and - have a unary form. `*`(2) and `/`(2) give an error.
+  bool has_unary = fun == arith_funs[0] || fun == arith_funs[1];
+  return !arith || n == 2 || (n == 1 && has_unary);
 }
 
 static Folded constant_fold_call(SEXP e, CompilerContext *cntxt) {
