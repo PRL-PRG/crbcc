@@ -566,11 +566,34 @@ static const char *safe_stats_internals[] = {
 
 #pragma endregion
 
+// cmp_alloc() is R_alloc() for the many small allocations of a compile: it
+// takes them from R_alloc() chunks, thus they have the same lifetime. A .Call
+// entry starts a new arena (ARENA_CALL).
+#define ARENA_CHUNK 8192
+#define ARENA_MAX 1024
+
+typedef struct { char *next; size_t left; } Arena;
+static Arena arena = { NULL, 0 };
+
+static void *cmp_alloc(size_t n, size_t size) {
+  size_t bytes = (n * size + 15) & ~(size_t) 15;
+  if (bytes > ARENA_MAX)
+    return R_alloc(n, size);
+  if (bytes > arena.left) {
+    arena.next = R_alloc(ARENA_CHUNK, 1);
+    arena.left = ARENA_CHUNK;
+  }
+  void *p = arena.next;
+  arena.next += bytes;
+  arena.left -= bytes;
+  return p;
+}
+
 #pragma region Notifications
 
 static char *ralloc_strdup(const char *src) {
   size_t n = strlen(src) + 1;
-  char *dst = (char *) R_alloc(n, sizeof(char));
+  char *dst = (char *) cmp_alloc(n, sizeof(char));
   memcpy(dst, src, n);
   return dst;
 }
@@ -631,7 +654,7 @@ static char *add_loc_string(const char *msg, Loc loc) {
   int needed = (int) strlen(msg) + 1;
   if (file && line > 0) needed += (int) strlen(file) + 32;
 
-  char *full = (char *) R_alloc(needed, sizeof(char));
+  char *full = (char *) cmp_alloc(needed, sizeof(char));
   if (file && line > 0) {
     snprintf(full, needed, "%s at %s:%d", msg, file, line);
   } else {
@@ -794,7 +817,7 @@ static void notify_assign_syntactic_fun(NamesList funs, CompilerContext *cntxt, 
     if (i + 1 < funs.count) total_len += 2;
   }
 
-  char *msg = (char *) R_alloc(total_len, sizeof(char));
+  char *msg = (char *) cmp_alloc(total_len, sizeof(char));
   msg[0] = '\0';
   strcat(msg, prefix);
 
@@ -814,7 +837,7 @@ static char *format_bad_assignment_msg(SEXP expr) {
   SEXP de = PROTECT(Rf_eval(deparse_call, R_BaseEnv));
 
   if (TYPEOF(de) != STRSXP || Rf_length(de) == 0) {
-    char *fallback = (char *) R_alloc(15, sizeof(char));
+    char *fallback = (char *) cmp_alloc(15, sizeof(char));
     snprintf(fallback, 15, "bad assignment");
     UNPROTECT(2);
     return fallback;
@@ -823,7 +846,7 @@ static char *format_bad_assignment_msg(SEXP expr) {
   if (Rf_length(de) == 1) {
     SEXP s = STRING_ELT(de, 0);
     if (s == NA_STRING) {
-      char *fallback = (char *) R_alloc(15, sizeof(char));
+      char *fallback = (char *) cmp_alloc(15, sizeof(char));
       snprintf(fallback, 15, "bad assignment");
       UNPROTECT(2);
       return fallback;
@@ -834,7 +857,7 @@ static char *format_bad_assignment_msg(SEXP expr) {
     SEXP quoted_line = PROTECT(Rf_eval(sq_call, R_BaseEnv));
     const char *line = CHAR(STRING_ELT(quoted_line, 0));
     int needed = 16 + (int) strlen(line) + 1;
-    char *msg = (char *) R_alloc(needed, sizeof(char));
+    char *msg = (char *) cmp_alloc(needed, sizeof(char));
     snprintf(msg, needed, "bad assignment: %s", line);
     UNPROTECT(4);
     return msg;
@@ -848,7 +871,7 @@ static char *format_bad_assignment_msg(SEXP expr) {
     }
   }
 
-  char *msg = (char *) R_alloc(needed, sizeof(char));
+  char *msg = (char *) cmp_alloc(needed, sizeof(char));
   strcpy(msg, "bad assignment: ");
 
   // pasteExpr() of GNU R calls paste(prefix, deparse(e), collapse = "").
@@ -1388,7 +1411,7 @@ bool try_inline(SEXP e, CodeBuffer *cb, CompilerContext *cntxt) {
 
 void cb_putswitch(CodeBuffer *cb, int *int_labels, int int_count, int int_pos, int *char_labels, int char_count, int char_pos) {
 
-  SwitchPatch *patch = (SwitchPatch *) R_alloc(1, sizeof(SwitchPatch));
+  SwitchPatch *patch = (SwitchPatch *) cmp_alloc(1, sizeof(SwitchPatch));
 
   patch->has_char_labels = (char_count > 0);
 
@@ -1426,7 +1449,7 @@ void ensure_label_capacity(LabelTable *lt, int needed_index) {
     new_cap *= 2;
   }
 
-  lt->table = (int *) R_alloc(new_cap, sizeof(int));
+  lt->table = (int *) cmp_alloc(new_cap, sizeof(int));
   lt->capacity = new_cap;
 
   // Initialize new entries to -1 and copy old entries
@@ -1728,7 +1751,7 @@ bool check_call(SEXP def, SEXP call, const char **emsg) {
     const char *m = CHAR(STRING_ELT(err, 0));
     const char *fmt = "possible error in '%s': %s";
     size_t len = strlen(fmt) + strlen(c) + strlen(m) + 1;
-    char *msg = R_alloc(len, sizeof(char));
+    char *msg = cmp_alloc(len, sizeof(char));
     snprintf(msg, len, fmt, c, m);
     *emsg = msg;
   }
@@ -1885,7 +1908,7 @@ static NamesList union_sets(NamesList a, NamesList b) {
   int len_b = b.count;
   int max_len = len_a + len_b;
 
-  const char **buffer = (const char **) R_alloc(max_len, sizeof(const char *));
+  const char **buffer = (const char **) cmp_alloc(max_len, sizeof(const char *));
   int count = 0;
 
   for (int i = 0; i < len_a; i++) {
@@ -1924,7 +1947,7 @@ static bool names_contain(NamesList names, const char *name) {
 // Adds the symbol name of name to vars. union_sets() compares the pointers.
 static void add_local(NamesList *vars, const char *name) {
   const char *v = CHAR(PRINTNAME(Rf_install(name)));
-  NamesList one = { (const char **) R_alloc(1, sizeof(const char *)), 1 };
+  NamesList one = { (const char **) cmp_alloc(1, sizeof(const char *)), 1 };
   one.vars[0] = v;
   *vars = union_sets(*vars, one);
 }
@@ -1997,8 +2020,8 @@ static void find_locals1(SEXP e, NamesList shadowed, CompilerContext *cntxt, Nam
 NamesList find_locals_list(SEXP elist, SEXP e, CompilerContext *cntxt) {
 
   const char *initial[] = { "expression", "local", "quote" };
-  NamesList shadowed = { (const char **) R_alloc(3, sizeof(const char *)), 0 };
-  NamesList sf = { (const char **) R_alloc(3, sizeof(const char *)), 3 };
+  NamesList shadowed = { (const char **) cmp_alloc(3, sizeof(const char *)), 0 };
+  NamesList sf = { (const char **) cmp_alloc(3, sizeof(const char *)), 3 };
   for (int i = 0; i < 3; i++) {
     sf.vars[i] = initial[i];
     if (!is_base_var(Rf_install(initial[i]), cntxt))
@@ -2018,7 +2041,7 @@ NamesList find_locals_list(SEXP elist, SEXP e, CompilerContext *cntxt) {
     find_locals1(e, sf, cntxt, &vals, &uses_sf);
 
     // sf <- unique(c(shadowed, sf[sf %in% vals]))
-    NamesList next = { (const char **) R_alloc(3, sizeof(const char *)), 0 };
+    NamesList next = { (const char **) cmp_alloc(3, sizeof(const char *)), 0 };
     for (int i = 0; i < shadowed.count; i++)
       next.vars[next.count++] = shadowed.vars[i];
     for (int i = 0; i < sf.count; i++)
@@ -2028,7 +2051,7 @@ NamesList find_locals_list(SEXP elist, SEXP e, CompilerContext *cntxt) {
     // If vals does not depend on sf, the next iterations give the same vals.
     if (next.count == sf.count || !uses_sf) {
       const char *special_syntax_funs[] = { "~", "<-", "=", "for", "function", NULL };
-      NamesList rdsf = { (const char **) R_alloc(vals.count + 1, sizeof(const char *)), 0 };
+      NamesList rdsf = { (const char **) cmp_alloc(vals.count + 1, sizeof(const char *)), 0 };
       for (int i = 0; i < vals.count; i++)
         if (is_in_c_set(vals.vars[i], special_syntax_funs))
           rdsf.vars[rdsf.count++] = vals.vars[i];
@@ -2055,7 +2078,7 @@ void add_cenv_vars(CompilerEnv *cenv, NamesList vars) {
 
 void add_cenv_frame(CompilerEnv *cenv, NamesList vars) {
 
-  EnvFrame *new_frame = (EnvFrame *) R_alloc(1, sizeof(EnvFrame));
+  EnvFrame *new_frame = (EnvFrame *) cmp_alloc(1, sizeof(EnvFrame));
 
   NamesList nil = { NULL, 0 };
 
@@ -2069,7 +2092,7 @@ void add_cenv_frame(CompilerEnv *cenv, NamesList vars) {
 
 CompilerEnv *make_cenv(SEXP env) {
 
-  CompilerEnv *cenv = (CompilerEnv *) R_alloc(1, sizeof(CompilerEnv));
+  CompilerEnv *cenv = (CompilerEnv *) cmp_alloc(1, sizeof(CompilerEnv));
   cenv->r_env = env;
   // frameTypes() of GNU R calls topenv(env). The default matchThisEnv of
   // topenv() is the option topLevelEnvironment. If env is a top level
@@ -2082,7 +2105,7 @@ CompilerEnv *make_cenv(SEXP env) {
       cenv->top_env = Rf_topenv(target, env);
   }
 
-  cenv->top_frame = (EnvFrame *) R_alloc(1, sizeof(EnvFrame));
+  cenv->top_frame = (EnvFrame *) cmp_alloc(1, sizeof(EnvFrame));
 
   NamesList nil = { NULL, 0 };
 
@@ -2099,7 +2122,7 @@ NamesList extract_names(SEXP forms) {
   if (forms == R_NilValue || Rf_length(forms) == 0)
     return empty;
 
-  NamesList vars = { (const char **) R_alloc(sizeof(const char *), Rf_length(forms)), Rf_length(forms) };
+  NamesList vars = { (const char **) cmp_alloc(sizeof(const char *), Rf_length(forms)), Rf_length(forms) };
 
   int count = 0;
   SEQ_ALONG(iter, forms) {
@@ -2115,7 +2138,7 @@ NamesList extract_names(SEXP forms) {
 
 CompilerEnv *make_fun_env(SEXP forms, SEXP body, CompilerContext *cntxt) {
 
-  CompilerEnv *new_cenv = (CompilerEnv *) R_alloc(1, sizeof(CompilerEnv));
+  CompilerEnv *new_cenv = (CompilerEnv *) cmp_alloc(1, sizeof(CompilerEnv));
   new_cenv->top_frame = cntxt->env->top_frame;
   new_cenv->r_env = cntxt->env->r_env;
   new_cenv->top_env = cntxt->env->top_env;
@@ -2203,7 +2226,7 @@ CompilerOptions extract_options(SEXP optlist) {
       ret.num_suppress_vars = n;
 
       if (n > 0) {
-        ret.suppress_undefined_vars = (const char **) R_alloc(n, sizeof(const char *));
+        ret.suppress_undefined_vars = (const char **) cmp_alloc(n, sizeof(const char *));
         for (int k = 0; k < n; k++) {
           ret.suppress_undefined_vars[k] = CHAR(STRING_ELT(opt_vals[3], k));
         }
@@ -2219,7 +2242,7 @@ CompilerOptions extract_options(SEXP optlist) {
 
 CompilerContext *make_toplevel_ctx(CompilerEnv *cenv, SEXP options) {
 
-  CompilerContext *ctx = (CompilerContext *) R_alloc(1, sizeof(CompilerContext));
+  CompilerContext *ctx = (CompilerContext *) cmp_alloc(1, sizeof(CompilerContext));
 
   ctx->toplevel = true;
   ctx->tailcall = true;
@@ -2244,7 +2267,7 @@ CompilerContext *make_function_ctx(CompilerContext *cntxt, CompilerEnv *fenv, SE
 
 CompilerContext *make_call_ctx(CompilerContext *cntxt, SEXP call) {
 
-  CompilerContext *ncntxt = (CompilerContext *) R_alloc(1, sizeof(CompilerContext));
+  CompilerContext *ncntxt = (CompilerContext *) cmp_alloc(1, sizeof(CompilerContext));
 
   *ncntxt = *cntxt;
 
@@ -2254,7 +2277,7 @@ CompilerContext *make_call_ctx(CompilerContext *cntxt, SEXP call) {
 
 CompilerContext *make_non_tail_call_ctx(CompilerContext *cntxt) {
 
-  CompilerContext *ncntxt = (CompilerContext *) R_alloc(1, sizeof(CompilerContext));
+  CompilerContext *ncntxt = (CompilerContext *) cmp_alloc(1, sizeof(CompilerContext));
 
   *ncntxt = *cntxt;
 
@@ -2264,7 +2287,7 @@ CompilerContext *make_non_tail_call_ctx(CompilerContext *cntxt) {
 
 CompilerContext *make_no_value_ctx(CompilerContext *cntxt) {
 
-  CompilerContext *ncntxt = (CompilerContext *) R_alloc(1, sizeof(CompilerContext));
+  CompilerContext *ncntxt = (CompilerContext *) cmp_alloc(1, sizeof(CompilerContext));
 
   *ncntxt = *cntxt;
 
@@ -2286,7 +2309,7 @@ CompilerContext *make_loop_ctx(CompilerContext *cntxt, int loop_label, int end_l
 
 CompilerContext *make_arg_ctx(CompilerContext *cntxt) {
 
-  CompilerContext *ncntxt = (CompilerContext *) R_alloc(1, sizeof(CompilerContext));
+  CompilerContext *ncntxt = (CompilerContext *) cmp_alloc(1, sizeof(CompilerContext));
 
   *ncntxt = *cntxt;
 
@@ -2301,7 +2324,7 @@ CompilerContext *make_arg_ctx(CompilerContext *cntxt) {
 
 CompilerContext *make_promise_ctx(CompilerContext *cntxt) {
 
-  CompilerContext *ncntxt = (CompilerContext *) R_alloc(1, sizeof(CompilerContext));
+  CompilerContext *ncntxt = (CompilerContext *) cmp_alloc(1, sizeof(CompilerContext));
 
   *ncntxt = *cntxt;
 
@@ -2317,7 +2340,7 @@ CompilerContext *make_promise_ctx(CompilerContext *cntxt) {
 
 CodeBuffer *make_code_buffer(SEXP preseed, Loc loc) {
 
-  CodeBuffer *cb = (CodeBuffer *) R_alloc(1, sizeof(CodeBuffer));
+  CodeBuffer *cb = (CodeBuffer *) cmp_alloc(1, sizeof(CodeBuffer));
 
   cb->expr_tracking_on = true;
   cb->srcref_tracking_on = true;
@@ -2340,13 +2363,13 @@ CodeBuffer *make_code_buffer(SEXP preseed, Loc loc) {
   PROTECT(cb->constant_pool_handle);
 
   // Most code objects are promises with few instructions and constants.
-  // R_alloc() of more than 127 bytes makes a large vector. R gets a large
+  // cmp_alloc() of more than 127 bytes makes a large vector. R gets a large
   // vector with malloc(), and the GC releases it with free(). Smaller blocks
   // come from the small vector pools of R, which is faster. Thus the initial
   // sizes here and in cb_putconst() are small.
   cb->code_capacity = 16;
   cb->code_count = 0;
-  cb->code = (int *) R_alloc(cb->code_capacity, sizeof(int));
+  cb->code = (int *) cmp_alloc(cb->code_capacity, sizeof(int));
 
   cb->constant_pool = R_NilValue; // Constant pool is initialized on first insertion
   cb->const_count = 0;
@@ -2365,8 +2388,8 @@ CodeBuffer *make_code_buffer(SEXP preseed, Loc loc) {
 
   cb->label_table = lt;
 
-  cb->expr_buf = (int *) R_alloc(cb->code_capacity, sizeof(int));
-  cb->srcref_buf = (int *) R_alloc(cb->code_capacity, sizeof(int));
+  cb->expr_buf = (int *) cmp_alloc(cb->code_capacity, sizeof(int));
+  cb->srcref_buf = (int *) cmp_alloc(cb->code_capacity, sizeof(int));
 
   PUTCONST(preseed);
 
@@ -2444,7 +2467,7 @@ void cmp_call(SEXP call, CodeBuffer *cb, CompilerContext *cntxt, bool inline_ok)
   cb_setcurexpr(cb, call);
 
   // As make_call_ctx(), but on the stack. cmp_call() is the most frequent
-  // caller, and each R_alloc() makes an object on the R heap.
+  // caller, and each cmp_alloc() makes an object on the R heap.
   CompilerContext call_cntxt = *cntxt;
   call_cntxt.call = call;
   cntxt = &call_cntxt;
@@ -2648,15 +2671,15 @@ void cb_putcode(CodeBuffer *cb, ...) {
        * NOTE: ugly duplicate code, all doubling allocations
        * could get a helper function probably
       */
-      int *new_code = (int *) R_alloc(cb->code_capacity, sizeof(int));
+      int *new_code = (int *) cmp_alloc(cb->code_capacity, sizeof(int));
       memcpy(new_code, cb->code, (cb->code_capacity / 2) * sizeof(int));
       cb->code = new_code;
 
-      int *new_expr_buf = (int *) R_alloc(cb->code_capacity, sizeof(int));
+      int *new_expr_buf = (int *) cmp_alloc(cb->code_capacity, sizeof(int));
       memcpy(new_expr_buf, cb->expr_buf, (cb->code_capacity / 2) * sizeof(int));
       cb->expr_buf = new_expr_buf;
 
-      int *new_srcref_buf = (int *) R_alloc(cb->code_capacity, sizeof(int));
+      int *new_srcref_buf = (int *) cmp_alloc(cb->code_capacity, sizeof(int));
       memcpy(new_srcref_buf, cb->srcref_buf, (cb->code_capacity / 2) * sizeof(int));
       cb->srcref_buf = new_srcref_buf;
     }
@@ -2713,7 +2736,7 @@ void cb_putcode(CodeBuffer *cb, ...) {
  */
 static void cb_const_table_resize(CodeBuffer *cb, int size) {
 
-  cb->const_table = (int *) R_alloc(size, sizeof(int));
+  cb->const_table = (int *) cmp_alloc(size, sizeof(int));
   cb->const_table_size = size;
 
   for (int i = 0; i < size; i++)
@@ -2741,7 +2764,7 @@ int cb_putconst(CodeBuffer *cb, SEXP item) {
 
     UNPROTECT(1);
 
-    cb->const_hash = (unsigned int *) R_alloc(cb->const_capacity, sizeof(unsigned int));
+    cb->const_hash = (unsigned int *) cmp_alloc(cb->const_capacity, sizeof(unsigned int));
     cb_const_table_resize(cb, 2 * cb->const_capacity);
   }
 
@@ -2797,7 +2820,7 @@ int cb_putconst(CodeBuffer *cb, SEXP item) {
     cb->const_capacity = new_cap;
     UNPROTECT(1); // new_pool
 
-    unsigned int *new_hash = (unsigned int *) R_alloc(new_cap, sizeof(unsigned int));
+    unsigned int *new_hash = (unsigned int *) cmp_alloc(new_cap, sizeof(unsigned int));
     memcpy(new_hash, cb->const_hash, cb->const_count * sizeof(unsigned int));
     cb->const_hash = new_hash;
   }
@@ -3144,10 +3167,26 @@ SEXP cmpfile(SEXP env, SEXP options, SEXP forms, SEXP nforms, SEXP cforms, SEXP 
 }
 
 // Registration of C functions
+
+// R frees the chunks of the arena when the .Call returns, thus each .Call
+// starts with an empty arena.
+#define ARENA_CALL(call) \
+  Arena saved = arena; \
+  arena = (Arena) { NULL, 0 }; \
+  SEXP r = call; \
+  arena = saved; \
+  return r
+
+static SEXP call_cmpfun(SEXP a, SEXP b) { ARENA_CALL(cmpfun(a, b)); }
+static SEXP call_compile(SEXP a, SEXP b, SEXP c, SEXP d) { ARENA_CALL(compile(a, b, c, d)); }
+static SEXP call_cmpfile(SEXP a, SEXP b, SEXP c, SEXP d, SEXP e, SEXP f, SEXP g) {
+  ARENA_CALL(cmpfile(a, b, c, d, e, f, g));
+}
+
 static const R_CallMethodDef CallEntries[] = {
-  { "cmpfun", (DL_FUNC) &cmpfun, 2 },
-  { "compile", (DL_FUNC) &compile, 4 },
-  { "cmpfile", (DL_FUNC) &cmpfile, 7 },
+  { "cmpfun", (DL_FUNC) &call_cmpfun, 2 },
+  { "compile", (DL_FUNC) &call_compile, 4 },
+  { "cmpfile", (DL_FUNC) &call_cmpfile, 7 },
   { NULL, NULL, 0 }
 };
 
@@ -4038,7 +4077,7 @@ SEXP get_assign_fun(SEXP fun) {
     const char *base = CHAR(PRINTNAME(fun));
     size_t n = strlen(base);
 
-    char *name = (char *) R_alloc(n + 3, sizeof(char));
+    char *name = (char *) cmp_alloc(n + 3, sizeof(char));
     memcpy(name, base, n);
     name[n] = '<';
     name[n + 1] = '-';
@@ -4057,7 +4096,7 @@ SEXP get_assign_fun(SEXP fun) {
         const char *base = CHAR(PRINTNAME(member));
         size_t n = strlen(base);
 
-        char *name = (char *) R_alloc(n + 3, sizeof(char));
+        char *name = (char *) cmp_alloc(n + 3, sizeof(char));
         memcpy(name, base, n);
         name[n] = '<';
         name[n + 1] = '-';
@@ -5335,7 +5374,7 @@ bool preprocess_cases(SEXP cases, SwitchCase *processed, CodeBuffer *cb, bool *h
   // Once another non-missing case occurs, the unresolved cases get its next_non_missing
   // set to it and the unresolved array is cleared.
   int n_unresolved = 0;
-  SwitchCase **unresolved = (SwitchCase **) R_alloc(Rf_length(cases), sizeof(SwitchCase *));
+  SwitchCase **unresolved = (SwitchCase **) cmp_alloc(Rf_length(cases), sizeof(SwitchCase *));
 
   int idx = 0;
   for (SEXP iter = cases; iter != R_NilValue; iter = CDR(iter)) {
@@ -5389,8 +5428,8 @@ SEXP resolve_char_labels(SEXP cases, SwitchCase *processed, int default_label, i
   int total = Rf_length(cases);
   int n_used = 0;
 
-  const char **used_names = (const char **) R_alloc(total + 1, sizeof(const char *));
-  int *jumps_arr = (int *) R_alloc(total + 1, sizeof(int));
+  const char **used_names = (const char **) cmp_alloc(total + 1, sizeof(const char *));
+  int *jumps_arr = (int *) cmp_alloc(total + 1, sizeof(int));
 
   int char_default_target = default_label;
 
@@ -5435,7 +5474,7 @@ int *resolve_num_labels(SEXP cases, SwitchCase *processed, int miss_label, int d
   int total = Rf_length(cases);
   *out_count = total + 1;
 
-  int *jumps_arr = (int *) R_alloc(*out_count, sizeof(int));
+  int *jumps_arr = (int *) cmp_alloc(*out_count, sizeof(int));
 
   for (int i = 0; i < total; i++) {
     jumps_arr[i] = processed[i].is_missing ? miss_label : processed[i].label;
@@ -5463,7 +5502,7 @@ bool inline_switch(SEXP e, CodeBuffer *cb, CompilerContext *cntxt) {
       notify_no_switch_cases(cntxt, cb_savecurloc(cb));
     }
 
-    SwitchCase *processed_cases = (SwitchCase *) R_alloc(Rf_length(cases), sizeof(SwitchCase));
+    SwitchCase *processed_cases = (SwitchCase *) cmp_alloc(Rf_length(cases), sizeof(SwitchCase));
 
     bool has_names = false;
     bool okay = preprocess_cases(cases, processed_cases, cb, &has_names);
