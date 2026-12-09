@@ -166,6 +166,16 @@ same(function() sqrt(-1), list(optimize = 3, suppressAll = FALSE))
 same(function() sqrt(4) + log(-1L) + exp(1) - 1i, list(optimize = 3, suppressAll = FALSE))
 same(function() (-Inf)^1e308)
 same(function() exp(1e309i), list(optimize = 3, suppressAll = FALSE))
+## Only + and - have a unary form. The fold of `*`(2) gives an error, and the
+## compile must not stop.
+same(function(x) if (x) `*`(2) else 0)
+same(function(x) if (x) `/`(2L) else 0)
+## Integer overflow gives a warning. The fold of -1L and 1L / 0L cannot fail.
+same(function() 2147483647L + 1L)
+same(function() -2147483647L - 1L)
+same(function() 46341L * 46341L)
+same(function() TRUE + 2147483647L)
+same(function() -1L + 1L / 0L + -TRUE)
 ## A constant range with 2^31 or more elements. GNU R does not fold it,
 ## because it is long. The compile does not allocate the elements.
 for (level in 0:3) {

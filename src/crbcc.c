@@ -973,9 +973,9 @@ static SEXP fold_condition(SEXP cond, void *data) {
 }
 
 // True if the fold cannot signal an error or a warning, thus needs no
-// R_tryCatch(), which is costly: + - * / of double scalars (e.g. -1) and
-// c() of atomic vectors, without attributes or names. Not ^: (-Inf)^1e308
-// warns.
+// R_tryCatch(), which is costly: + - * / of numeric scalars (for example -1
+// or -1L) and c() of atomic vectors, without attributes or names. Not + - *
+// of two integers: they can overflow. Not ^: (-Inf)^1e308 warns.
 static bool fold_cannot_signal(SEXP fun, SEXP args) {
 
   static SEXP arith_funs[4];
@@ -997,6 +997,7 @@ static bool fold_cannot_signal(SEXP fun, SEXP args) {
     return false;
 
   int n = 0;
+  bool any_real = false;
   SEQ_ALONG(s, args) {
     SEXP a = CAR(s);
     n++;
@@ -1005,8 +1006,18 @@ static bool fold_cannot_signal(SEXP fun, SEXP args) {
       return false;
 
     if (arith) {
-      if (TYPEOF(a) != REALSXP || XLENGTH(a) != 1)
+      if (XLENGTH(a) != 1)
         return false;
+      switch (TYPEOF(a)) {
+        case REALSXP:
+          any_real = true;
+          break;
+        case LGLSXP:
+        case INTSXP:
+          break;
+        default:
+          return false;
+      }
     } else {
       switch (TYPEOF(a)) {
         case LGLSXP:
@@ -1021,7 +1032,17 @@ static bool fold_cannot_signal(SEXP fun, SEXP args) {
     }
   }
 
-  return !arith || n == 1 || n == 2;
+  if (!arith)
+    return true;
+
+  // Only + and - have a unary form. `*`(2) and `/`(2) give an error.
+  // Unary - cannot overflow: -NA_integer_ is NA_integer_.
+  if (n == 1)
+    return fun == arith_funs[0] || fun == arith_funs[1];
+
+  // With a double operand, R uses double arithmetic, which does not warn.
+  // On integers, + - * can overflow and warn, but / gives a double.
+  return n == 2 && (any_real || fun == arith_funs[3]);
 }
 
 static Folded constant_fold_call(SEXP e, CompilerContext *cntxt) {
