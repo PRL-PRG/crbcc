@@ -950,22 +950,23 @@ static SEXP fold_condition(SEXP cond, void *data) {
 }
 
 // True if the fold cannot signal an error or a warning, thus needs no
-// R_tryCatch(), which is costly: arithmetic on double scalars (e.g. -1) and
-// c() of atomic vectors, without attributes or names.
+// R_tryCatch(), which is costly: + - * / of double scalars (e.g. -1) and
+// c() of atomic vectors, without attributes or names. Not ^: (-Inf)^1e308
+// warns.
 static bool fold_cannot_signal(SEXP fun, SEXP args) {
 
-  static SEXP arith_funs[5];
+  static SEXP arith_funs[4];
   static SEXP c_fun = NULL;
 
   if (c_fun == NULL) {
-    const char *ops[] = { "+", "-", "*", "/", "^" };
-    for (int i = 0; i < 5; i++)
+    const char *ops[] = { "+", "-", "*", "/" };
+    for (int i = 0; i < 4; i++)
       arith_funs[i] = R_getVar(Rf_install(ops[i]), R_BaseEnv, FALSE);
     c_fun = R_getVar(Rf_install("c"), R_BaseEnv, FALSE);
   }
 
   bool arith = false;
-  for (int i = 0; i < 5; i++)
+  for (int i = 0; i < 4; i++)
     if (fun == arith_funs[i])
       arith = true;
 
