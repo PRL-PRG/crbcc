@@ -949,6 +949,57 @@ static SEXP fold_condition(SEXP cond, void *data) {
   return R_NilValue;
 }
 
+// True if the fold cannot signal an error or a warning, thus needs no
+// R_tryCatch(), which is costly: arithmetic on double scalars (e.g. -1) and
+// c() of atomic vectors, without attributes or names.
+static bool fold_cannot_signal(SEXP fun, SEXP args) {
+
+  static SEXP arith_funs[5];
+  static SEXP c_fun = NULL;
+
+  if (c_fun == NULL) {
+    const char *ops[] = { "+", "-", "*", "/", "^" };
+    for (int i = 0; i < 5; i++)
+      arith_funs[i] = R_getVar(Rf_install(ops[i]), R_BaseEnv, FALSE);
+    c_fun = R_getVar(Rf_install("c"), R_BaseEnv, FALSE);
+  }
+
+  bool arith = false;
+  for (int i = 0; i < 5; i++)
+    if (fun == arith_funs[i])
+      arith = true;
+
+  if (!arith && fun != c_fun)
+    return false;
+
+  int n = 0;
+  SEQ_ALONG(s, args) {
+    SEXP a = CAR(s);
+    n++;
+
+    if (TAG(s) != R_NilValue || ANY_ATTRIB(a))
+      return false;
+
+    if (arith) {
+      if (TYPEOF(a) != REALSXP || XLENGTH(a) != 1)
+        return false;
+    } else {
+      switch (TYPEOF(a)) {
+        case LGLSXP:
+        case INTSXP:
+        case REALSXP:
+        case CPLXSXP:
+        case STRSXP:
+          break;
+        default:
+          return false;
+      }
+    }
+  }
+
+  return !arith || n == 1 || n == 2;
+}
+
 static Folded constant_fold_call(SEXP e, CompilerContext *cntxt) {
 
   SEXP fun = CAR(e);
@@ -1036,7 +1087,9 @@ static Folded constant_fold_call(SEXP e, CompilerContext *cntxt) {
         }
         bool failed = false;
         SEXP data[2] = { new_call, cntxt->env->r_env };
-        SEXP result = R_tryCatch(fold_eval, data, fold_conds, fold_condition, &failed, NULL, NULL);
+        SEXP result = fold_cannot_signal(ffun, arglist)
+                        ? fold_eval(data)
+                        : R_tryCatch(fold_eval, data, fold_conds, fold_condition, &failed, NULL, NULL);
 
         if (!failed) {
           PROTECT(result);
