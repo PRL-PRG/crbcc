@@ -80,6 +80,13 @@ The compile speedup in the report and in the README badge is the geometric
 mean of the closure speedups. The speedup of a closure is its GNU R time
 divided by its crbcc time.
 
+At the end of a run, `crbcc_bench.py` writes a summary with a different
+speedup. For each suite and metric, the summary gives the geometric mean over
+the packages of the time ratio of the two compilers. For the metric
+`compile`, the time of a package is the median of its closure times. The `±`
+value shows the spread of the closure times, not the measurement noise. The
+metric `elapsed` is the wall time of the R process of a package.
+
 ## The image
 
 The image `ghcr.io/prl-prg/crbcc-benchmarks` has R 4.6.2, the system
@@ -118,14 +125,35 @@ Without git, give the commit: `make image CRBCC_COMMIT=<commit>`.
 The workflow `.github/workflows/ci.yml` has these benchmark jobs:
 
 - **compile**: runs the suites `check` and `compile` in the image, with the
-  crbcc of the pull request. If a byte code differs, the job fails.
+  crbcc of the pull request. If a byte code differs, the job fails. The
+  artifact `compile` has `compile.csv` and `summary.txt`, the summary of
+  `crbcc_bench.py`.
 - **report**: renders the report from `install.csv` of the image and
   `compile.csv`. Thus the install results are for the crbcc of the image,
   not for the pull request. The image does not have `reactable`, thus the
   job installs it from the CRAN snapshot of the image into a job library.
+- **comment**: for a pull request, writes the speedup of the report and
+  `summary.txt` in a comment of the pull request. Each run changes the same
+  comment.
 - **pages**: for a push to `main`, puts the report on GitHub Pages as
   `benchmarks.html`, with the pkgdown site. `README.md` shows its figure and
   its badge.
+
+### Get the speedup of a run
+
+The comment of a pull request shows the speedups of its last run. The end of
+the log of the step `Compile` also shows the summary of `crbcc_bench.py`.
+
+For a different run, for example a run of `main`, use `gh` in the crbcc
+source directory:
+
+```bash
+gh run list --workflow CI --branch main                # get the run ID
+gh run download <run-id> --name report --dir report
+jq -r .message report/speedup.json                     # the speedup of the report
+gh run download <run-id> --name compile --dir compile
+cat compile/summary.txt                                # the summary of crbcc_bench.py
+```
 
 ## Run in the image
 
@@ -177,6 +205,8 @@ cp install.csv compile.csv site/
 | `--commit SHA`                       | The crbcc commit for the CSV header.                                                                     |
 | `-j N`                               | Run N benchmarks in parallel. Use it only for the suite `check`, because parallel runs change the times. |
 | `--csv FILE`                         | Write the CSV report.                                                                                    |
+| `--json FILE`                        | Write the JSON report.                                                                                   |
 | `--list`                             | Show the benchmarks, and do not run them.                                                                |
+| `show FILE`                          | Show the summary of the JSON report FILE, and do not run the benchmarks.                                 |
 
 For all options, use `--help`.
