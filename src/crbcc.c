@@ -448,7 +448,7 @@ Folded constant_fold(SEXP e, CompilerContext *cntxt, Loc loc);
 // Inlining mechanism
 bool try_inline(SEXP e, CodeBuffer *cb, CompilerContext *cntxt);
 InlineInfo get_inline_info(SEXP sym, CompilerContext *cntxt, bool guard_ok);
-bool get_inline_handler(const char *name, Inline in, CompilerContext *cntxt, HandlerFn *found);
+bool get_inline_handler(SEXP sym, InlineInfo info, HandlerFn *found);
 
 #pragma endregion
 
@@ -1418,15 +1418,13 @@ InlineInfo get_inline_info(SEXP sym, CompilerContext *cntxt, bool guard_ok) {
 
 bool try_inline(SEXP e, CodeBuffer *cb, CompilerContext *cntxt) {
 
-  const char *name = CHAR(PRINTNAME(CAR(e)));
-
   InlineInfo info = get_inline_info(CAR(e), cntxt, true);
 
   if (!info.can_inline) return false;
 
   HandlerFn handler = NULL;
 
-  if (!get_inline_handler(name, info.in, cntxt, &handler)) return false;
+  if (!get_inline_handler(CAR(e), info, &handler)) return false;
 
   if (info.guard_needed) {
     bool tailpos = cntxt->tailcall;
@@ -3259,7 +3257,12 @@ bool cmp_builtin_default(SEXP e, CodeBuffer *cb, CompilerContext *cntxt) {
     return true; \
   }
 
-bool get_inline_handler(const char *name, Inline in, CompilerContext *cntxt, HandlerFn *found) {
+// Finds the handler for a call to sym. info is the result of
+// get_inline_info() for sym.
+bool get_inline_handler(SEXP sym, InlineInfo info, HandlerFn *found) {
+
+  const char *name = CHAR(PRINTNAME(sym));
+  Inline in = info.in;
 
   if (in == BASE) {
     INLINE_HANDLER_CASE("{", inline_left_brace)
@@ -3337,12 +3340,10 @@ bool get_inline_handler(const char *name, Inline in, CompilerContext *cntxt, Han
     }
   }
 
-  /*
-   * NOTE: Check if SPECIAL or BUILTIN may traverse entire env chain for each call,
-   * Is this more or less effective than preinstalling all symbols?
-   * Also this already happens in get_inline_info, at least pass that over.
-  */
-  SEXP def = find_fun_def(Rf_install(name), cntxt);
+  // get_inline_info() found sym in info.env. No R code ran after that, thus
+  // do not search the environments again. As get() in findFunDef() of GNU R,
+  // this forces a promise.
+  SEXP def = R_getVarEx(sym, info.env, FALSE, R_UnboundValue);
 
   if (TYPEOF(def) == BUILTINSXP) {
 
