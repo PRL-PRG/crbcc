@@ -77,15 +77,25 @@ The suite `compile` uses the 65 packages of the install benchmark. The suite
 installed packages.
 
 The compile speedup in the report and in the README badge is the geometric
-mean of the closure speedups. The speedup of a closure is its GNU R time
-divided by its crbcc time.
+mean of the package speedups, for the metric `total`. The speedup of a
+package is the median GNU R `total` of the timed passes divided by the median
+crbcc `total`. The report also shows a 95% CI, a BCa bootstrap over
+the packages (`boot::boot.ci`). The badge has only the speedup.
 
-At the end of a run, `crbcc_bench.py` writes a summary with a different
-speedup. For each suite and metric, the summary gives the geometric mean over
-the packages of the time ratio of the two compilers. For the metric
-`compile`, the time of a package is the median of its closure times. The `±`
-value shows the spread of the closure times, not the measurement noise. The
-metric `elapsed` is the wall time of the R process of a package.
+At the end of a run, `crbcc_bench.py` writes a summary. The summary gives
+the geometric mean over the packages of the time ratio of the two compilers,
+for two metrics of the suite `compile`:
+
+- **total**: the sum of the compile times of the closures in one timed pass.
+  The summary gives the same speedup as the report. The `±` value comes from
+  the differences between the timed passes, thus it is not the CI of the
+  report.
+- **elapsed**: the wall time of the R process of a package. It has one run,
+  thus it has no `±` value.
+
+The summary does not use the metric `compile`, which has one value for each
+closure. The spread of these values shows the differences between the
+closures, not the measurement noise.
 
 ## The image
 
@@ -132,17 +142,14 @@ The workflow `.github/workflows/ci.yml` has these benchmark jobs:
   `compile.csv`. Thus the install results are for the crbcc of the image,
   not for the pull request. The image does not have `reactable`, thus the
   job installs it from the CRAN snapshot of the image into a job library.
-- **comment**: for a pull request, writes the speedup of the report and
-  `summary.txt` in a comment of the pull request. Each run changes the same
-  comment.
 - **pages**: for a push to `main`, puts the report on GitHub Pages as
   `benchmarks.html`, with the pkgdown site. `README.md` shows its figure and
   its badge.
 
 ### Get the speedup of a run
 
-The comment of a pull request shows the speedups of its last run. The end of
-the log of the step `Compile` also shows the summary of `crbcc_bench.py`.
+The end of the log of the step `Compile` shows the summary of
+`crbcc_bench.py`.
 
 For a different run, for example a run of `main`, use `gh` in the crbcc
 source directory:

@@ -2,11 +2,11 @@
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
-#     "bench @ git+https://github.com/PRL-PRG/bench@4639a83a664901d83db3637bab863374878e96ac",
+#     "bench-framework==0.1.0",
 # ]
 #
 # [tool.uv]
-# exclude-newer = "2026-11-12T00:00:00Z"
+# exclude-newer = "2026-11-21T00:00:00Z"
 # ///
 """Benchmarks of crbcc and the GNU R byte-code compiler
 
@@ -47,7 +47,7 @@ it has one row for each value. The columns are: suite, benchmark (the
 package), run, compiler (gnur or crbcc, empty in the suite check), failure,
 iteration, warmup, metric, value, unit and lower_is_better. With the suite
 compile, there are also the columns closure and size, in a random order.
-iteration is the timed pass of a compile time, from 0.
+iteration is the timed pass of a compile or total time, from 0.
 
   suite     metric    unit  value
   install   elapsed   s     the wall time of R CMD INSTALL
@@ -58,6 +58,8 @@ iteration is the timed pass of a compile time, from 0.
   compile   compile   s     the compile time of one closure in one timed
                             pass. closure is its name and size is
                             crbcc:::function_size.
+  compile   total     s     the sum of the compile times of the closures in
+                            one timed pass. closure and size are empty.
 
 Each run of the suites check and compile also has the metric elapsed, the
 wall time of the run. Thus the CSV has a row also for a failed run.
@@ -72,13 +74,11 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from collections.abc import Iterable
 from dataclasses import field
 from pathlib import Path
 
 from bench import (
-    BenchError,
     Benchmark,
     FixedRuns,
     Fingerprint,
@@ -94,7 +94,6 @@ from bench import (
     Time,
     bench,
     bench_app,
-    print_exception,
     stdout_metric_source,
     suite,
 )
@@ -210,6 +209,9 @@ class Total(Metric):
         yield self.get_sample(sum(float(v) for v in self.regex.findall(data.stdout or "")))
 
 
+CLOSURE_LINE = re.compile(r"^RBC closure\t([0-9]+)\t([^\t\n]+)\t([^\t\n]+)\t(.*)$", re.MULTILINE)
+
+
 class ClosureMetric(Metric):
     """Reads the lines "RBC closure<TAB><pass><TAB><s><TAB><size><TAB><name>"
     of closures.R. Each line gives one sample. The iteration of the sample is
@@ -217,13 +219,28 @@ class ClosureMetric(Metric):
 
     def __init__(self) -> None:
         super().__init__("compile", "s", "lower better")
-        self.regex = re.compile(r"^RBC closure\t([0-9]+)\t([^\t\n]+)\t([^\t\n]+)\t(.*)$", re.MULTILINE)
 
     def process(self, data: InvocationResult) -> Iterable[Sample]:
-        for pass_, time, size, name in self.regex.findall(data.stdout or ""):
+        for pass_, time, size, name in CLOSURE_LINE.findall(data.stdout or ""):
             yield self.get_sample(
                 float(time), iteration=int(pass_) - 1, extra={"closure": name, "size": int(size)}
             )
+
+
+class PassTotal(Metric):
+    """Reads the same lines as ClosureMetric. Each pass gives one sample, the
+    sum of the compile times of its closures. The iteration of the sample is
+    the pass, from 0."""
+
+    def __init__(self) -> None:
+        super().__init__("total", "s", "lower better")
+
+    def process(self, data: InvocationResult) -> Iterable[Sample]:
+        totals: dict[int, float] = {}
+        for pass_, time, _, _ in CLOSURE_LINE.findall(data.stdout or ""):
+            totals[int(pass_)] = totals.get(int(pass_), 0.0) + float(time)
+        for pass_, total in sorted(totals.items()):
+            yield self.get_sample(total, iteration=pass_ - 1)
 
 
 def success(result: InvocationResult) -> str | None:
@@ -287,28 +304,21 @@ def suites(params: Params):
         package_suite("compile", CRAN + RECOMMENDED)
         .with_matrix(compiler=COMPILERS)
         .with_command(lambda ctx: closures_r(ctx.data.compiler, ctx.benchmark, str(ctx.params.passes)))
-        .with_metric(Time(), ClosureMetric()),
+        .with_metric(Time(), ClosureMetric(), PassTotal()),
     ]
 
 
 if __name__ == "__main__":
     # The probes write the "# key: value" lines of the CSV. At the end of a
     # run, and for the subcommand show, the summary compares the compilers.
-    # For each suite and metric, it gives the geometric mean over the packages
-    # of the time ratio. For the metric compile, the time of a package is the
-    # median of its closure times. Thus this value is not the compile speedup
-    # of the report, which is a geometric mean over the closures.
+    # For the metrics total and elapsed, it gives the geometric mean over the
+    # packages of the time ratio. The summary does not use the metric compile.
+    # Its samples are different closures, thus their spread is not noise.
     app = (
         bench_app("Benchmarks of crbcc and the GNU R byte-code compiler", params=Params)
         .generator(suites)
         .with_probe(lambda params: SystemProbe() & RProbe(params.commit))
-        .with_summary(GeomeanComparisonSummary(axis="compiler"))
+        .with_summary(GeomeanComparisonSummary(axis="compiler").on_metrics(["total", "elapsed"]))
     )
-    # app.main() exits with 0 also if a run is a failure. Thus use
-    # app.run_cli(), which gives the report.
-    try:
-        report = app.run_cli()
-    except BenchError as e:
-        print_exception(e, with_traceback=False)
-        sys.exit(e.exit_code)
-    sys.exit(1 if report.failures else 0)
+    # If a run is a failure, app.main() exits with 1.
+    app.main()

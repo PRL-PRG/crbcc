@@ -149,20 +149,25 @@ cl <- cl |>
   mutate(class = cut(size, c(1, 10, 100, 1e3, 1e4, Inf), right = FALSE))
 
 ## One row for each package: the median pass time of each compiler. The
-## time of a pass (the column iteration) is the sum of the compile times of
-## its closures. Only the packages with results of the two compilers.
+## metric total is the sum of the compile times of the closures in one pass.
+## Only the packages with results of the two compilers.
 cl_pk <- passed(clo$data) |>
-  filter(suite == "compile", metric == "compile") |>
-  group_by(package = benchmark, compiler, iteration) |>
-  summarise(time = sum(value), .groups = "drop") |>
-  group_by(package, compiler) |>
-  summarise(time = median(time), .groups = "drop") |>
+  filter(suite == "compile", metric == "total") |>
+  group_by(package = benchmark, compiler) |>
+  summarise(time = median(value), .groups = "drop") |>
   pivot_wider(names_from = compiler, values_from = time) |>
-  filter(!is.na(gnur), !is.na(crbcc))
+  filter(!is.na(gnur), !is.na(crbcc)) |>
+  mutate(speedup = gnur / crbcc)
 cmp <- c(gnur = sum(cl_pk$gnur), crbcc = sum(cl_pk$crbcc))
-## The headline: the geometric mean of the closure speedups. It does not use
-## a closure with a zero time, because its speedup is 0 or infinite.
-speedup <- gmean(cl$gnur / cl$crbcc)
+## The headline: the geometric mean of the package speedups. The 95% CI is a
+## BCa bootstrap over the packages (boot::boot.ci). The statistic is the mean
+## of the log speedups, thus exp() of its CI is the CI of the geometric mean.
+speedup <- gmean(cl_pk$speedup)
+set.seed(1)
+speedup_boot <- boot::boot(log(cl_pk$speedup), \(x, i) mean(x[i]), R = 10000)
+speedup_ci <- exp(boot::boot.ci(speedup_boot, type = "bca")$bca[4:5])
+## The closures with a zero time. The plot of the closure speedups does not
+## show them, because their speedup is 0 or infinite.
 n_zero <- sum(cl$gnur == 0 | cl$crbcc == 0)
 
 # Badge for the README -----------------------------------------------------
@@ -395,7 +400,8 @@ div(class = "tiles",
        sprintf("R CMD INSTALL of %d packages: %s s with crbcc, %s s with GNU R.",
                n_grp[["all"]], fmt(all_pk$elapsed_crbcc), fmt(all_pk$elapsed_gnur))),
   tile("#compile-results", "Compile speedup", times(speedup), "faster",
-       sprintf("Geometric mean of %s closure speedups, %d packages.", fmt(nrow(cl), 0), n_distinct(cl$package))),
+       sprintf("Geometric mean of %d package speedups. 95%% CI, bootstrap over packages: %s to %s.",
+               nrow(cl_pk), times(speedup_ci[1]), times(speedup_ci[2]))),
   if (nrow(chk_failed) == 0)
     tile("#check-method", "Byte code", "Identical", NULL,
          sprintf("Same as GNU R for %s closures of %d packages.", fmt(n_chk, 0), n_chk_pkg))
@@ -469,13 +475,18 @@ Runs
   and uses a new random order.
 
 Value
-: The median of the passes for each closure. The speedup of a closure is
-  its GNU R time divided by its crbcc time. The headline is the geometric
-  mean of the closure speedups.
+: The metric `total` is the sum of the closure times in one pass. For each
+  package and compiler, the value is the median of the passes. The speedup
+  of a package is its GNU R value divided by its crbcc value. The headline
+  is the geometric mean of the package speedups, thus each package has the
+  same weight. The 95% CI (`r times(speedup_ci[1])` to
+  `r times(speedup_ci[2])`) is a BCa bootstrap over the packages
+  (`boot::boot.ci`), with 10,000 resamples of the package speedups. The CI
+  does not include the noise between the passes.
 
 Excluded
-: Closures with a zero time (`r n_zero`) or with times of only one compiler
-  (`r n_missing`).
+: From the plot of the closure speedups: closures with a zero time
+  (`r n_zero`) or with times of only one compiler (`r n_missing`).
 
 Machine
 : `r machine(clo$meta)`, in the CI job `compile`.
@@ -649,12 +660,12 @@ pk |>
 - **size**: the median closure size, in AST nodes.
 - **total**: the median pass time, in ms. A pass time is the sum of its
   closure times.
-- **speedup**: the geometric mean of the closure speedups.
+- **speedup**: the GNU R total divided by the crbcc total.
 
 ```{r compile-table}
 cl |>
   group_by(package) |>
-  summarise(closures = n(), size = median(size), speedup = gmean(gnur / crbcc)) |>
+  summarise(closures = n(), size = median(size)) |>
   inner_join(cl_pk, by = "package") |>
   arrange(desc(gnur)) |>
   transmute(package, group = pkg_group(package), closures, size,
