@@ -558,14 +558,19 @@ install_plot <- function(p) {
   dots <- p |>
     select(package, gnur = elapsed_gnur, crbcc = elapsed_crbcc) |>
     pivot_longer(-package, names_to = "compiler")
+  ## The bar maps alpha to a constant only to get its own legend key. The
+  ## fill scale has only the compilers.
   ggplot(p, aes(y = package)) +
-    geom_col(aes(x = native_gnur), fill = PART[["native"]], width = 0.55) +
+    geom_col(aes(x = native_gnur, alpha = "native-code compile"), fill = PART[["native"]],
+             width = 0.55) +
     geom_segment(aes(x = elapsed_crbcc, xend = elapsed_gnur), colour = INK3, linewidth = 0.8) +
     geom_point(data = dots, aes(value, fill = compiler), shape = 21, colour = "white",
                size = 3.8, stroke = 1) +
     geom_text(aes(x = pmax(elapsed_gnur, elapsed_crbcc), label = change),
               hjust = 0, nudge_x = 0.025 * max(p$elapsed_gnur), size = 4.4, colour = INK2) +
     compiler_fill +
+    scale_alpha_manual(values = 1) +
+    guides(fill = guide_legend(order = 1), alpha = guide_legend(order = 2)) +
     scale_x_continuous(expand = expansion(mult = c(0, 0.1))) +
     labs(x = "elapsed time (s)", y = NULL)
 }
