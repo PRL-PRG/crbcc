@@ -160,13 +160,12 @@ cl_pk <- passed(clo$data) |>
   mutate(speedup = gnur / crbcc)
 cmp <- c(gnur = sum(cl_pk$gnur), crbcc = sum(cl_pk$crbcc))
 ## The headline: the geometric mean of the package speedups. The 95% CI is a
-## percentile bootstrap over the packages: each of the B resamples has the
-## same number of packages, taken with replacement.
+## BCa bootstrap over the packages (boot::boot.ci). The statistic is the mean
+## of the log speedups, thus exp() of its CI is the CI of the geometric mean.
 speedup <- gmean(cl_pk$speedup)
 set.seed(1)
-speedup_ci <- unname(quantile(
-  replicate(10000, gmean(sample(cl_pk$speedup, replace = TRUE))),
-  c(0.025, 0.975)))
+speedup_boot <- boot::boot(log(cl_pk$speedup), \(x, i) mean(x[i]), R = 10000)
+speedup_ci <- exp(boot::boot.ci(speedup_boot, type = "bca")$bca[4:5])
 ## The closures with a zero time. The plot of the closure speedups does not
 ## show them, because their speedup is 0 or infinite.
 n_zero <- sum(cl$gnur == 0 | cl$crbcc == 0)
@@ -481,10 +480,9 @@ Value
   of a package is its GNU R value divided by its crbcc value. The headline
   is the geometric mean of the package speedups, thus each package has the
   same weight. The 95% CI (`r times(speedup_ci[1])` to
-  `r times(speedup_ci[2])`) is a percentile bootstrap over the packages:
-  10,000 resamples of the package speedups, with replacement, and the
-  geometric mean of each resample. The CI does not include the noise between
-  the passes.
+  `r times(speedup_ci[2])`) is a BCa bootstrap over the packages
+  (`boot::boot.ci`), with 10,000 resamples of the package speedups. The CI
+  does not include the noise between the passes.
 
 Excluded
 : From the plot of the closure speedups: closures with a zero time

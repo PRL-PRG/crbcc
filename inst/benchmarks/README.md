@@ -79,8 +79,8 @@ installed packages.
 The compile speedup in the report and in the README badge is the geometric
 mean of the package speedups, for the metric `total`. The speedup of a
 package is the median GNU R `total` of the timed passes divided by the median
-crbcc `total`. The report also shows a 95% CI, a percentile bootstrap over
-the packages. The badge has only the speedup.
+crbcc `total`. The report also shows a 95% CI, a BCa bootstrap over
+the packages (`boot::boot.ci`). The badge has only the speedup.
 
 At the end of a run, `crbcc_bench.py` writes a summary. The summary gives
 the geometric mean over the packages of the time ratio of the two compilers,
