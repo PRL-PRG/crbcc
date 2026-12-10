@@ -22,9 +22,6 @@
 #              install benchmark results in the image (install.csv) and from
 #              compile.csv. The artifact "report" has the report
 #              benchmarks.html, its figure, its badge and the two CSVs.
-#   comment    Only for a pull request: puts the compile speedups in a
-#              comment of the pull request. The comment has the speedup of the
-#              badge and summary.txt. Each run changes the same comment.
 #   pages      Only for a push to main: puts the artifacts "pkgdown" and
 #              "report" on GitHub Pages, in one directory. The navbar of the
 #              site links to benchmarks.html. README.md shows the figure and
@@ -204,42 +201,6 @@ jobs:
         with:
           name: report
           path: bench/site
-
-  # Make the comment also if compile is a failure. Without !cancelled(), a
-  # failure of compile skips this job.
-  comment:
-    needs: report
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.report.result == 'success' }}
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: compile
-          path: compile
-      - uses: actions/download-artifact@v8
-        with:
-          name: report
-          path: report
-      # --edit-last changes the last comment of github-actions[bot] in the pull
-      # request. No other job writes a comment.
-      - name: Comment
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          {
-            printf '### Compile speedup of %s\n\n' "${SHA:0:7}"
-            printf 'Geometric mean over the closures (the report and the badge): **%s**\n\n' \
-              "$(jq -r .message report/speedup.json)"
-            printf 'Geometric mean over the packages (`crbcc_bench.py show`):\n\n```\n'
-            cat compile/summary.txt
-            printf '```\n\nThe full report is in the artifact `report` of [the run](%s).\n' "$RUN"
-          } > comment.md
-          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md --edit-last --create-if-none
 
   pages:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
