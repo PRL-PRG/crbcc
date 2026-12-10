@@ -20,6 +20,17 @@ static SEXP R_TrueValue;
 static SEXP R_FalseValue;
 static int BCVersion;
 
+// R_init_crbcc() installs these symbols once
+static SEXP ExpressionSymbol;         // "expression"
+static SEXP InternalSymbol;           // ".Internal"
+static SEXP IsBuiltinInternalSymbol;  // "is.builtin.internal"
+static SEXP LocalSymbol;              // "local"
+static SEXP MkCodeSymbol;             // "mkCode"
+static SEXP SrcrefSymbol;             // "srcref"
+static SEXP TmpSymbol;                // "*tmp*"
+static SEXP ValueSymbol;              // "value"
+static SEXP VtmpSymbol;               // "*vtmp*"
+
 #define SEQ_ALONG(iter_name, along_var) for (SEXP iter_name = along_var; iter_name != R_NilValue; iter_name = CDR(iter_name))
 #define SEQ_ALONG_IX(iter_name, along_var, iter) \
   int iter = 0; \
@@ -418,7 +429,7 @@ SEXP cmpfun(SEXP f, SEXP compiler_options);
 bool find_var(SEXP var, CompilerContext *cntxt);
 NamesList find_locals_list(SEXP elist, SEXP e, CompilerContext *cntxt);
 SEXP gen_code(SEXP e, CompilerContext *cntxt, Loc loc);
-const char *get_assigned_var(SEXP var, CompilerContext *cntxt);
+SEXP get_assigned_var(SEXP var, CompilerContext *cntxt);
 bool may_call_browser(SEXP expr, CompilerContext *cntxt, const char *gnur_call);
 bool may_call_browser_list(SEXP exprlist, CompilerContext *cntxt);
 void R_init_crbcc(DllInfo *dll);
@@ -1582,7 +1593,7 @@ SEXP extract_srcref(SEXP sref, int idx) {
 
 SEXP get_expr_srcref(SEXP expr) {
 
-  SEXP sattr = PROTECT(Rf_getAttrib(expr, Rf_install("srcref")));
+  SEXP sattr = PROTECT(Rf_getAttrib(expr, SrcrefSymbol));
   SEXP result = extract_srcref(sattr, 1);
   UNPROTECT(1);
 
@@ -1888,7 +1899,8 @@ VarInfo find_cenv_var(SEXP var, CompilerEnv *cenv) {
 
   return info;  // Not found
 }
-const char *get_assigned_var(SEXP var, CompilerContext *cntxt) {
+// Returns the symbol of the variable that the assignment var changes.
+SEXP get_assigned_var(SEXP var, CompilerContext *cntxt) {
 
   SEXP v = CADR(var);
 
@@ -1901,11 +1913,11 @@ const char *get_assigned_var(SEXP var, CompilerContext *cntxt) {
   // Handle strings and symbols. GNU R makes the name with as.name() or
   // assign(), which translate the string to the native encoding.
   if (TYPEOF(v) == SYMSXP)
-    return CHAR(PRINTNAME(v));
+    return v;
   else if (TYPEOF(v) == STRSXP && Rf_length(v) > 0)
-    return Rf_translateChar(STRING_ELT(v, 0));
+    return Rf_install(Rf_translateChar(STRING_ELT(v, 0)));
   else if (TYPEOF(v) == CHARSXP)
-    return CHAR(v);
+    return Rf_install(CHAR(v));
   else {
     // Handle complex assignments names(x) <- 1
     while (TYPEOF(v) == LANGSXP) {
@@ -1925,7 +1937,7 @@ const char *get_assigned_var(SEXP var, CompilerContext *cntxt) {
       cntxt_stop(format_bad_assignment_msg(var), cntxt, nloc);
     }
 
-    return CHAR(PRINTNAME(v));
+    return v;
   }
 }
 
@@ -1977,9 +1989,9 @@ static bool names_contain(NamesList names, const char *name) {
   return false;
 }
 
-// Adds the symbol name of name to vars. union_sets() compares the pointers.
-static void add_local(Arena *arena, NamesList *vars, const char *name) {
-  const char *v = CHAR(PRINTNAME(Rf_install(name)));
+// Adds the PRINTNAME of sym to vars. union_sets() compares the pointers.
+static void add_local(Arena *arena, NamesList *vars, SEXP sym) {
+  const char *v = CHAR(PRINTNAME(sym));
   // If vars has the name, union_sets() only makes a copy of vars. The arena
   // does not release a block, thus do not make this copy.
   for (int i = 0; i < vars->count; i++)
@@ -2030,13 +2042,13 @@ static void find_locals1(SEXP e, NamesList shadowed, CompilerContext *cntxt, Nam
     }
     add_local(cntxt->arena, vars, get_assigned_var(e, cntxt));
   } else if (strcmp(v, "for") == 0) {
-    if (TYPEOF(CADR(e)) == SYMSXP) add_local(cntxt->arena, vars, CHAR(PRINTNAME(CADR(e))));
+    if (TYPEOF(CADR(e)) == SYMSXP) add_local(cntxt->arena, vars, CADR(e));
     args = CDDR(e);
   } else if (strcmp(v, "delayedAssign") == 0 || strcmp(v, "assign") == 0) {
     // GNU R does not search the arguments of other calls to these functions.
     SEXP name = CADR(e);
     if (Rf_length(e) != 3 || TYPEOF(name) != STRSXP || XLENGTH(name) != 1) return;
-    add_local(cntxt->arena, vars, Rf_translateChar(STRING_ELT(name, 0)));
+    add_local(cntxt->arena, vars, Rf_install(Rf_translateChar(STRING_ELT(name, 0))));
     args = CDDR(e);
   } else if (strcmp(v, "function") == 0 || strcmp(v, "~") == 0) {
     return;
@@ -2057,11 +2069,12 @@ static void find_locals1(SEXP e, NamesList shadowed, CompilerContext *cntxt, Nam
 NamesList find_locals_list(SEXP elist, SEXP e, CompilerContext *cntxt) {
 
   const char *initial[] = { "expression", "local", "quote" };
+  SEXP initial_syms[] = { ExpressionSymbol, LocalSymbol, R_QuoteSymbol };
   NamesList shadowed = { (const char **) arena_alloc(cntxt->arena, 3, sizeof(const char *)), 0 };
   NamesList sf = { (const char **) arena_alloc(cntxt->arena, 3, sizeof(const char *)), 3 };
   for (int i = 0; i < 3; i++) {
     sf.vars[i] = initial[i];
-    if (!is_base_var(Rf_install(initial[i]), cntxt))
+    if (!is_base_var(initial_syms[i], cntxt))
       shadowed.vars[shadowed.count++] = initial[i];
   }
 
@@ -3124,11 +3137,8 @@ SEXP code_buf_code(CodeBuffer *cb, CompilerContext *cntxt) {
    * of any other way to create a bytecode object. This is the only way that doesnt raise
    * automated CRAN check warnings
    */
-  SEXP mkCode_sym = Rf_install("mkCode");
-  SEXP inner_call = PROTECT(Rf_lang3(mkCode_sym, code_vec, const_pool));
-
-  SEXP internal_sym = Rf_install(".Internal");
-  SEXP full_call = PROTECT(Rf_lang2(internal_sym, inner_call));
+  SEXP inner_call = PROTECT(Rf_lang3(MkCodeSymbol, code_vec, const_pool));
+  SEXP full_call = PROTECT(Rf_lang2(InternalSymbol, inner_call));
 
   SEXP final_bcode = Rf_eval(full_call, R_BaseEnv);
 
@@ -3220,6 +3230,16 @@ void R_init_crbcc(DllInfo *dll) {
 
   R_TrueValue = Rf_ScalarLogical(1);
   R_FalseValue = Rf_ScalarLogical(0);
+
+  ExpressionSymbol = Rf_install("expression");
+  InternalSymbol = Rf_install(".Internal");
+  IsBuiltinInternalSymbol = Rf_install("is.builtin.internal");
+  LocalSymbol = Rf_install("local");
+  MkCodeSymbol = Rf_install("mkCode");
+  SrcrefSymbol = Rf_install("srcref");
+  TmpSymbol = Rf_install("*tmp*");
+  ValueSymbol = Rf_install("value");
+  VtmpSymbol = Rf_install("*vtmp*");
 
   BCVersion = Rf_asInteger(R_bcVersion());
 }
@@ -3377,7 +3397,7 @@ bool inline_left_brace(SEXP e, CodeBuffer *cb, CompilerContext *cntxt) {
 
     Loc sloc = cb_savecurloc(cb);
 
-    SEXP bsrefs = PROTECT(Rf_getAttrib(e, Rf_install("srcref")));
+    SEXP bsrefs = PROTECT(Rf_getAttrib(e, SrcrefSymbol));
     SEXP runner = CDR(e);
 
     if (n > 2) {
@@ -4231,7 +4251,7 @@ SEXP copy_spine_and_append_value(SEXP args, SEXP vexpr) {
 
   SEXP val_node = PROTECT(Rf_allocList(1));
   SETCAR(val_node, vexpr);
-  SET_TAG(val_node, Rf_install("value"));
+  SET_TAG(val_node, ValueSymbol);
 
   SETCDR(tail, val_node);
   UNPROTECT(1); // val_node
@@ -4251,7 +4271,7 @@ void cmp_setter_call(SEXP place, SEXP origplace, SEXP vexpr, CodeBuffer *cb, Com
   SEXP afun = get_assign_fun(cntxt->arena, CAR(place));
   PROTECT(afun);
 
-  SEXP tmp_name = Rf_install("*tmp*");
+  SEXP tmp_name = TmpSymbol;
 
   SEXP acall_args = PROTECT(copy_spine_and_append_value(CDDR(place), vexpr));
 
@@ -4320,7 +4340,7 @@ FlattenedPlace flatten_place(SEXP place, CompilerContext *cntxt, Loc loc) {
   SEXP places = PROTECT(Rf_allocVector(VECSXP, count));
   SEXP origplaces = PROTECT(Rf_allocVector(VECSXP, count));
 
-  SEXP tmp_name = Rf_install("*tmp*");
+  SEXP tmp_name = TmpSymbol;
 
   p = place;
 
@@ -4410,7 +4430,7 @@ bool cmp_complex_assign(SEXP symbol, SEXP lhs, SEXP value, bool superAssign, Cod
                   value, cb, ncntxt);
 
   // Emit the remaining setters in forward order to rebuild the object
-  SEXP vtmp_name = Rf_install("*vtmp*");
+  SEXP vtmp_name = VtmpSymbol;
   for (int i = 1; i < n_places; i++) {
     cmp_setter_call(VECTOR_ELT(flat.places, i),
                     VECTOR_ELT(flat.origplaces, i),
@@ -4495,7 +4515,7 @@ bool cmp_assign(SEXP e, CodeBuffer *cb, CompilerContext *cntxt) {
   SEXP lhs = CADR(e);
   SEXP value = CADDR(e);
 
-  SEXP symbol = Rf_install(get_assigned_var(e, cntxt));
+  SEXP symbol = get_assigned_var(e, cntxt);
 
   if (super_assign && !find_var(symbol, cntxt)) {
     notify_no_super_assign_var(symbol, cntxt, cb_savecurloc(cb));
@@ -5031,7 +5051,7 @@ SEXP inline_simple_internal_call(SEXP e, SEXP def) {
       b = R_BytecodeExpr(b);
     }
 
-    if (TYPEOF(b) == LANGSXP && Rf_length(b) == 2 && CAR(b) == Rf_install("{")) {
+    if (TYPEOF(b) == LANGSXP && Rf_length(b) == 2 && CAR(b) == R_BraceSymbol) {
       b = CADR(b);
     }
 
@@ -5081,8 +5101,7 @@ SEXP inline_simple_internal_call(SEXP e, SEXP def) {
     }
 
     SEXP inner_call = PROTECT(Rf_lcons(CAR(icall), args_head));
-    SEXP dot_internal_sym = Rf_install(".Internal");
-    SEXP final_call = PROTECT(Rf_lang2(dot_internal_sym, inner_call));
+    SEXP final_call = PROTECT(Rf_lang2(InternalSymbol, inner_call));
 
     UNPROTECT(4); // matched_call, args_head, inner_call, final_call
 
@@ -5129,18 +5148,14 @@ bool is_simple_internal(SEXP def) {
       b = CADR(b);
     }
 
-    if (TYPEOF(b) == LANGSXP && CAR(b) == Rf_install(".Internal")) {
+    if (TYPEOF(b) == LANGSXP && CAR(b) == InternalSymbol) {
       SEXP icall = CADR(b);
       SEXP ifun = CAR(icall);
 
       if (TYPEOF(ifun) == SYMSXP) {
-        SEXP is_builtin_sym = Rf_install("is.builtin.internal");
-        SEXP dot_internal_sym = Rf_install(".Internal");
-        SEXP quote_sym = Rf_install("quote");
-
-        SEXP quoted_ifun = PROTECT(Rf_lang2(quote_sym, ifun));
-        SEXP inner_call = PROTECT(Rf_lang2(is_builtin_sym, quoted_ifun));
-        SEXP outer_call = PROTECT(Rf_lang2(dot_internal_sym, inner_call));
+        SEXP quoted_ifun = PROTECT(Rf_lang2(R_QuoteSymbol, ifun));
+        SEXP inner_call = PROTECT(Rf_lang2(IsBuiltinInternalSymbol, quoted_ifun));
+        SEXP outer_call = PROTECT(Rf_lang2(InternalSymbol, inner_call));
 
         SEXP res = PROTECT(Rf_eval(outer_call, R_BaseEnv));
         bool is_builtin = LOGICAL(res)[0];
@@ -5227,12 +5242,9 @@ bool cmp_dot_internal_call(SEXP e, CodeBuffer *cb, CompilerContext *cntxt) {
 
   if (TYPEOF(sym) == SYMSXP) {
 
-    SEXP is_builtin_sym = Rf_install("is.builtin.internal");
-    SEXP dot_internal_sym = Rf_install(".Internal");
-
-    SEXP quoted_sym = PROTECT(Rf_lang2(Rf_install("quote"), sym));
-    SEXP inner_call = PROTECT(Rf_lang2(is_builtin_sym, quoted_sym));
-    SEXP outer_call = PROTECT(Rf_lang2(dot_internal_sym, inner_call));
+    SEXP quoted_sym = PROTECT(Rf_lang2(R_QuoteSymbol, sym));
+    SEXP inner_call = PROTECT(Rf_lang2(IsBuiltinInternalSymbol, quoted_sym));
+    SEXP outer_call = PROTECT(Rf_lang2(InternalSymbol, inner_call));
 
     SEXP res = PROTECT(Rf_eval(outer_call, R_BaseEnv));
 
