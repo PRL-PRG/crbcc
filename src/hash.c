@@ -49,9 +49,17 @@ static unsigned int cp_hash_char(SEXP c) {
   return h;
 }
 
+// Adds the address of x to the hash h.
+static inline unsigned int cp_hash_ptr(unsigned int h, SEXP x) {
+  uintptr_t p = (uintptr_t) x;
+  return cp_hash_combine(h, (unsigned int) (p ^ (p >> 32)));
+}
+
 static unsigned int cp_hash_rec(SEXP x, int *budget) {
 
-  unsigned int h = cp_hash_combine(0, TYPEOF(x));
+  // In a package, TYPEOF() is a function call. Thus get the type one time.
+  SEXPTYPE type = TYPEOF(x);
+  unsigned int h = cp_hash_combine(0, type);
 
   if (*budget <= 0)
     return h;
@@ -59,13 +67,11 @@ static unsigned int cp_hash_rec(SEXP x, int *budget) {
 
   R_xlen_t n = 0;
 
-  switch (TYPEOF(x)) {
+  switch (type) {
 
     case SYMSXP:
-    case ENVSXP: {
-      uintptr_t p = (uintptr_t) x;
-      return cp_hash_combine(h, (unsigned int) (p ^ (p >> 32)));
-    }
+    case ENVSXP:
+      return cp_hash_ptr(h, x);
 
     case CHARSXP:
       return cp_hash_combine(h, cp_hash_char(x));
@@ -85,7 +91,7 @@ static unsigned int cp_hash_rec(SEXP x, int *budget) {
       n = XLENGTH(x);
       h = cp_hash_combine(h, (unsigned int) n);
       for (R_xlen_t i = 0; i < n && i < CP_HASH_ELTS; i++)
-        h = cp_hash_combine(h, (unsigned int) (TYPEOF(x) == INTSXP ? INTEGER_ELT(x, i) : LOGICAL_ELT(x, i)));
+        h = cp_hash_combine(h, (unsigned int) (type == INTSXP ? INTEGER_ELT(x, i) : LOGICAL_ELT(x, i)));
       return h;
 
     case REALSXP:
@@ -134,9 +140,18 @@ static unsigned int cp_hash_rec(SEXP x, int *budget) {
     case LISTSXP:
     case DOTSXP:
       for (SEXP c = x; c != R_NilValue && *budget > 0; c = CDR(c)) {
-        h = cp_hash_combine(h, cp_hash_rec(CAR(c), budget));
-        if (TAG(c) != R_NilValue)
-          h = cp_hash_combine(h, cp_hash_rec(PRINTNAME(TAG(c)), budget));
+        SEXP a = CAR(c);
+        // Most elements of a call are symbols. Hash a symbol here, without a
+        // recursive call. The loop condition makes *budget > 0, thus the
+        // result is the same as the result of cp_hash_rec().
+        if (TYPEOF(a) == SYMSXP) {
+          (*budget)--;
+          h = cp_hash_combine(h, cp_hash_ptr(cp_hash_combine(0, SYMSXP), a));
+        } else
+          h = cp_hash_combine(h, cp_hash_rec(a, budget));
+        SEXP tag = TAG(c);
+        if (tag != R_NilValue)
+          h = cp_hash_combine(h, cp_hash_rec(PRINTNAME(tag), budget));
       }
       return h;
 
