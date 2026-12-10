@@ -270,6 +270,7 @@ typedef struct CodeBuffer {
   // Constant pool
   SEXP constant_pool_handle;      // Handle to preserve the constant pool, single item list
   SEXP constant_pool;             // R List object
+  SEXP *const_items;              // The items of constant_pool, read without VECTOR_ELT()
   int const_count;                // Number of constants in the pool
   int const_capacity;             // Capacity of the constant pool
   unsigned int *const_hash;       // Hash of each const pool entry
@@ -2689,7 +2690,7 @@ void cmp_const_arg(SEXP a, CodeBuffer *cb, CompilerContext *cntxt) {
  */
 static int cb_putconst_cached(CodeBuffer *cb, SEXP item, int *cache) {
 
-  if (*cache >= 0 && VECTOR_ELT(cb->constant_pool, *cache) == item)
+  if (*cache >= 0 && cb->const_items[*cache] == item)
     return *cache;
 
   *cache = cb_putconst(cb, item);
@@ -2812,11 +2813,12 @@ int cb_putconst(CodeBuffer *cb, SEXP item) {
     UNPROTECT(1);
 
     cb->const_hash = (unsigned int *) arena_alloc(cb->arena, cb->const_capacity, sizeof(unsigned int));
+    cb->const_items = (SEXP *) arena_alloc(cb->arena, cb->const_capacity, sizeof(SEXP));
     cb_const_table_resize(cb, 2 * cb->const_capacity);
   }
 
   int *recent = &cb->recent_const_idx[((uintptr_t) item >> 4) & (RECENT_CONST_SLOTS - 1)];
-  if (*recent >= 0 && VECTOR_ELT(cb->constant_pool, *recent) == item)
+  if (*recent >= 0 && cb->const_items[*recent] == item)
     return *recent;
 
   /*
@@ -2839,7 +2841,7 @@ int cb_putconst(CodeBuffer *cb, SEXP item) {
     if (cb->const_hash[j] != h)
       continue;
 
-    SEXP compare = VECTOR_ELT(cb->constant_pool, j);
+    SEXP compare = cb->const_items[j];
 
     // 16 - take closure environments into account, same as do_putconst in internals
     if (item == compare || R_compute_identical(item, compare, 16)) {
@@ -2857,7 +2859,7 @@ int cb_putconst(CodeBuffer *cb, SEXP item) {
 
     // Copy existing items to the new pool
     for (int i = 0; i < cb->const_count; i++) {
-      SET_VECTOR_ELT(new_pool, i, VECTOR_ELT(cb->constant_pool, i));
+      SET_VECTOR_ELT(new_pool, i, cb->const_items[i]);
     }
 
     // make sure GC does not eat the new pool
@@ -2870,9 +2872,15 @@ int cb_putconst(CodeBuffer *cb, SEXP item) {
     unsigned int *new_hash = (unsigned int *) arena_alloc(cb->arena, new_cap, sizeof(unsigned int));
     memcpy(new_hash, cb->const_hash, cb->const_count * sizeof(unsigned int));
     cb->const_hash = new_hash;
+
+    SEXP *new_items = (SEXP *) arena_alloc(cb->arena, new_cap, sizeof(SEXP));
+    memcpy(new_items, cb->const_items, cb->const_count * sizeof(SEXP));
+    cb->const_items = new_items;
   }
 
+  // constant_pool protects the item. const_items only copies the pointer.
   SET_VECTOR_ELT(cb->constant_pool, cb->const_count, item);
+  cb->const_items[cb->const_count] = item;
   int new_idx = cb->const_count;
   cb->const_hash[new_idx] = h;
   cb->const_count++;
@@ -3128,7 +3136,7 @@ SEXP code_buf_code(CodeBuffer *cb, CompilerContext *cntxt) {
   const_pool = PROTECT(Rf_allocVector(VECSXP, cb->const_count));
 
   for (int i = 0; i < cb->const_count; i++)
-    SET_VECTOR_ELT(const_pool, i, VECTOR_ELT(cb->constant_pool, i));
+    SET_VECTOR_ELT(const_pool, i, cb->const_items[i]);
 
   /* .Internal(mkCode(code, consts))
    * NOTE: Calling .Internal is not safe and subject to change, however we are not aware
