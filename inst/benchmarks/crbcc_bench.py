@@ -60,6 +60,9 @@ iteration is the timed pass of a compile or total time, from 0.
                             crbcc:::function_size.
   compile   total     s     the sum of the compile times of the closures in
                             one timed pass. closure and size are empty.
+  compile   max_rss   kB    the maximum resident set size of the R process of
+                            the run: R, the package, the warm-up pass and all
+                            timed passes. closure and size are empty.
 
 Each run of the suites check and compile also has the metric elapsed, the
 wall time of the run. Thus the CSV has a row also for a failed run.
@@ -94,6 +97,7 @@ from bench import (
     Time,
     bench,
     bench_app,
+    max_rss,
     stdout_metric_source,
     suite,
 )
@@ -304,21 +308,22 @@ def suites(params: Params):
         package_suite("compile", CRAN + RECOMMENDED)
         .with_matrix(compiler=COMPILERS)
         .with_command(lambda ctx: closures_r(ctx.data.compiler, ctx.benchmark, str(ctx.params.passes)))
-        .with_metric(Time(), ClosureMetric(), PassTotal()),
+        .with_metric(Time(), ClosureMetric(), PassTotal(), max_rss()),
     ]
 
 
 if __name__ == "__main__":
     # The probes write the "# key: value" lines of the CSV. At the end of a
     # run, and for the subcommand show, the summary compares the compilers.
-    # For the metrics total and elapsed, it gives the geometric mean over the
-    # packages of the time ratio. The summary does not use the metric compile.
-    # Its samples are different closures, thus their spread is not noise.
+    # For the metrics total, elapsed and max_rss, it gives the geometric mean
+    # over the packages of the ratio. The summary does not use the metric
+    # compile. Its samples are different closures, thus their spread is not
+    # noise.
     app = (
         bench_app("Benchmarks of crbcc and the GNU R byte-code compiler", params=Params)
         .generator(suites)
         .with_probe(lambda params: SystemProbe() & RProbe(params.commit))
-        .with_summary(GeomeanComparisonSummary(axis="compiler").on_metrics(["total", "elapsed"]))
+        .with_summary(GeomeanComparisonSummary(axis="compiler").on_metrics(["total", "elapsed", "max_rss"]))
     )
     # If a run is a failure, app.main() exits with 1.
     app.main()
