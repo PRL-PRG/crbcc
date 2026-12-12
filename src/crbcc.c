@@ -636,8 +636,8 @@ static void get_loc_file_line(Loc loc, const char **file, int *line) {
     return;
   }
 
-  SEXP getSrcFilename = R_getVarEx(Rf_install("getSrcFilename"), utils_ns, TRUE, R_UnboundValue);
-  SEXP getSrcLocation = R_getVarEx(Rf_install("getSrcLocation"), utils_ns, TRUE, R_UnboundValue);
+  SEXP getSrcFilename = PROTECT(R_getVarEx(Rf_install("getSrcFilename"), utils_ns, TRUE, R_UnboundValue));
+  SEXP getSrcLocation = PROTECT(R_getVarEx(Rf_install("getSrcLocation"), utils_ns, TRUE, R_UnboundValue));
 
   if (getSrcFilename != R_UnboundValue) {
     int err = 0;
@@ -665,7 +665,7 @@ static void get_loc_file_line(Loc loc, const char **file, int *line) {
     UNPROTECT(3); //what, call_ln, ln
   }
 
-  UNPROTECT(1); // utils_ns
+  UNPROTECT(3); // utils_ns, getSrcFilename, getSrcLocation
 }
 
 static char *add_loc_string(const char *msg, Loc loc) {
@@ -856,14 +856,14 @@ static void notify_assign_syntactic_fun(NamesList funs, CompilerContext *cntxt, 
 
 static char *format_bad_assignment_msg(SEXP expr) {
   // Quote the expression. Rf_eval() must not evaluate it.
-  SEXP quoted_expr = Rf_lang2(Rf_install("quote"), expr);
+  SEXP quoted_expr = PROTECT(Rf_lang2(Rf_install("quote"), expr));
   SEXP deparse_call = PROTECT(Rf_lang2(Rf_install("deparse"), quoted_expr));
   SEXP de = PROTECT(Rf_eval(deparse_call, R_BaseEnv));
 
   if (TYPEOF(de) != STRSXP || Rf_length(de) == 0) {
     char *fallback = (char *) R_alloc(15, sizeof(char));
     snprintf(fallback, 15, "bad assignment");
-    UNPROTECT(2);
+    UNPROTECT(3);
     return fallback;
   }
 
@@ -872,7 +872,7 @@ static char *format_bad_assignment_msg(SEXP expr) {
     if (s == NA_STRING) {
       char *fallback = (char *) R_alloc(15, sizeof(char));
       snprintf(fallback, 15, "bad assignment");
-      UNPROTECT(2);
+      UNPROTECT(3);
       return fallback;
     }
     // Make the text as pasteExpr() of GNU R does. sQuote() gives the quotes
@@ -883,7 +883,7 @@ static char *format_bad_assignment_msg(SEXP expr) {
     int needed = 16 + (int) strlen(line) + 1;
     char *msg = (char *) R_alloc(needed, sizeof(char));
     snprintf(msg, needed, "bad assignment: %s", line);
-    UNPROTECT(4);
+    UNPROTECT(5);
     return msg;
   }
 
@@ -908,7 +908,7 @@ static char *format_bad_assignment_msg(SEXP expr) {
     }
   }
 
-  UNPROTECT(2);
+  UNPROTECT(3);
   return msg;
 }
 
@@ -2030,13 +2030,14 @@ static void find_locals1(SEXP e, NamesList shadowed, CompilerContext *cntxt, Nam
     SEXP target = CADR(e);
     if (TYPEOF(target) == STRSXP && XLENGTH(target) != 1) {
       // The call of these conditions in GNU R is the call in addVar().
-      SEXP call = PROTECT(Rf_lang4(Rf_install("assign"), Rf_install("v"), Rf_ScalarReal(1),
+      SEXP one = PROTECT(Rf_ScalarReal(1));
+      SEXP call = PROTECT(Rf_lang4(Rf_install("assign"), Rf_install("v"), one,
                                    Rf_install("vars")));
       SET_TAG(CDR(CDDR(call)), Rf_install("envir"));
       if (XLENGTH(target) == 0)
         Rf_errorcall(call, "invalid first argument");
       Rf_warningcall(call, "only the first element is used as variable name");
-      UNPROTECT(1); // call
+      UNPROTECT(2); // one, call
       *uses_shadowed = true;
     }
     add_local(cntxt->arena, vars, get_assigned_var(e, cntxt));
