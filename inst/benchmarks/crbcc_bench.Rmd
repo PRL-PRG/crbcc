@@ -170,6 +170,25 @@ speedup_ci <- exp(boot::boot.ci(speedup_boot, type = "bca")$bca[4:5])
 ## show them, because their speedup is 0 or infinite.
 n_zero <- sum(cl$gnur == 0 | cl$crbcc == 0)
 
+## One row for each package: the median peak RSS of the R process of each
+## compiler, in MB, and the ratio crbcc / GNU R. A CSV file of an older
+## version has no metric max_rss, thus the report shows the memory only if
+## has_rss.
+rss <- passed(clo$data) |>
+  filter(suite == "compile", metric == "max_rss") |>
+  group_by(package = benchmark, compiler) |>
+  summarise(mb = median(value) / 1024, .groups = "drop") |>
+  pivot_wider(names_from = compiler, values_from = mb)
+has_rss <- all(COMPILERS %in% names(rss))
+if (has_rss) {
+  rss <- rss |>
+    filter(!is.na(gnur), !is.na(crbcc)) |>
+    mutate(ratio = crbcc / gnur)
+  has_rss <- nrow(rss) > 0
+}
+## A package above this ratio is marked in the table.
+RSS_MARK <- 1.1
+
 # Badge for the README -----------------------------------------------------
 
 if (nzchar(params$assets)) {
@@ -402,6 +421,10 @@ div(class = "tiles",
   tile("#compile-results", "Compile speedup", times(speedup), "faster",
        sprintf("Geometric mean of %d package speedups. 95%% CI, bootstrap over packages: %s to %s.",
                nrow(cl_pk), times(speedup_ci[1]), times(speedup_ci[2]))),
+  if (has_rss)
+    tile("#compile-method", "Memory", times(gmean(rss$ratio), 2), "of GNU R",
+         sprintf("Geometric mean of the peak RSS ratios crbcc / GNU R of %d packages.", nrow(rss)),
+         if (gmean(rss$ratio) > RSS_MARK) "bad" else ""),
   if (nrow(chk_failed) == 0)
     tile("#check-method", "Byte code", "Identical", NULL,
          sprintf("Same as GNU R for %s closures of %d packages.", fmt(n_chk, 0), n_chk_pkg))
@@ -483,6 +506,12 @@ Value
   `r times(speedup_ci[2])`) is a BCa bootstrap over the packages
   (`boot::boot.ci`), with 10,000 resamples of the package speedups. The CI
   does not include the noise between the passes.
+
+Memory
+: The peak RSS (`max_rss`) of the R process of each package and compiler:
+  R, the package, the warm-up pass and all timed passes. The memory of a
+  package is its crbcc value divided by its GNU R value. The headline is
+  the geometric mean over the packages.
 
 Excluded
 : From the plot of the closure speedups: closures with a zero time
@@ -666,20 +695,33 @@ pk |>
 - **total**: the median pass time, in ms. A pass time is the sum of its
   closure times.
 - **speedup**: the GNU R total divided by the crbcc total.
+- **peak RSS**: the peak RSS of the R process, in MB. **ratio** is the
+  crbcc value divided by the GNU R value. A ratio above
+  `r times(RSS_MARK)` is red.
 
 ```{r compile-table}
-cl |>
+tab <- cl |>
   group_by(package) |>
   summarise(closures = n(), size = median(size)) |>
   inner_join(cl_pk, by = "package") |>
   arrange(desc(gnur)) |>
   transmute(package, group = pkg_group(package), closures, size,
-            gnur = 1e3 * gnur, crbcc = 1e3 * crbcc, speedup) |>
-  sortable(columns = list(
-             closures = colDef(format = sec(0)), size = colDef(format = sec(0)),
-             gnur = by_compiler("gnur", sec(1)), crbcc = by_compiler("crbcc", sec(1)),
-             speedup = colDef(format = colFormat(digits = 1, suffix = "x"))),
-           groups = list(colGroup("total (ms)", c("gnur", "crbcc"))))
+            gnur = 1e3 * gnur, crbcc = 1e3 * crbcc, speedup)
+columns <- list(
+  closures = colDef(format = sec(0)), size = colDef(format = sec(0)),
+  gnur = by_compiler("gnur", sec(1)), crbcc = by_compiler("crbcc", sec(1)),
+  speedup = colDef(format = colFormat(digits = 1, suffix = "x")))
+groups <- list(colGroup("total (ms)", c("gnur", "crbcc")))
+if (has_rss) {
+  tab <- left_join(tab, transmute(rss, package, rss_gnur = gnur, rss_crbcc = crbcc, ratio),
+                   by = "package")
+  columns <- c(columns, list(
+    rss_gnur = by_compiler("gnur", sec(0)), rss_crbcc = by_compiler("crbcc", sec(0)),
+    ratio = colDef(format = colFormat(digits = 2, suffix = "x"),
+                   style = \(value) if (!is.na(value) && value > RSS_MARK) list(color = "#d03b3b", fontWeight = 600))))
+  groups <- c(groups, list(colGroup("peak RSS (MB)", c("rss_gnur", "rss_crbcc", "ratio"))))
+}
+sortable(tab, columns, groups)
 ```
 
 ::::

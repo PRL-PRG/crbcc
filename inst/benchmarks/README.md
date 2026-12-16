@@ -6,7 +6,7 @@ The benchmarks compare crbcc with the GNU R byte-code compiler:
 - **Closure check**: crbcc must give the same byte code as GNU R for each
   closure.
 - **Compile benchmark**: the compile time of each closure with each
-  compiler.
+  compiler, and the peak memory of the process.
 
 The [benchmark report](https://prl-prg.github.io/crbcc/benchmarks.html) shows the results of
 the last push to `main`.
@@ -70,6 +70,9 @@ defines.
   collection occurs in a different closure in each pass, and the median of
   the passes removes its time. The times are warm. For the compile time in
   real installs, refer to the metric `bytecode` of the suite `install`.
+  Each run also records `max_rss`, the peak resident set size of its R
+  process. The report gives the ratio crbcc / GNU R of each package, and
+  the geometric mean of these ratios.
 
 The suite `compile` uses the 65 packages of the install benchmark. The suite
 `check` uses the base packages without `datasets` and `tcltk`, and the same
@@ -83,8 +86,8 @@ crbcc `total`. The report also shows a 95% CI, a BCa bootstrap over
 the packages (`boot::boot.ci`). The badge has only the speedup.
 
 At the end of a run, `crbcc_bench.py` writes a summary. The summary gives
-the geometric mean over the packages of the time ratio of the two compilers,
-for two metrics of the suite `compile`:
+the geometric mean over the packages of the ratio of the two compilers, for
+three metrics of the suite `compile`:
 
 - **total**: the sum of the compile times of the closures in one timed pass.
   The summary gives the same speedup as the report. The `±` value comes from
@@ -92,6 +95,8 @@ for two metrics of the suite `compile`:
   report.
 - **elapsed**: the wall time of the R process of a package. It has one run,
   thus it has no `±` value.
+- **max_rss**: the peak resident set size of the R process of a package. It
+  has one run, thus it has no `±` value.
 
 The summary does not use the metric `compile`, which has one value for each
 closure. The spread of these values shows the differences between the
