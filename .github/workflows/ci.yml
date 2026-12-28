@@ -112,6 +112,8 @@ jobs:
       - name: Check
         env:
           _R_CHECK_FORCE_SUGGESTS_: false
+          # The full tests; without it, the tests are the short ones for CRAN.
+          NOT_CRAN: true
         run: |
           R CMD check --no-manual crbcc_*.tar.gz
           # If the log has a WARNING, stop the job with an error. R CMD check
