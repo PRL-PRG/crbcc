@@ -63,8 +63,12 @@ g <- function(x) {
 }
 same(g)
 same(function(x) switch(x, "abs" = , "sign" = 1, stop("no")))
-err <- tryCatch(crbcc::cmpfun(g)(1), error = conditionMessage)
-stopifnot(identical(err, "empty alternative in numeric switch"))
+## Before R 4.7.0, the compiled code calls stop(), here the local stop()
+## that returns NULL, as GNU R does.
+if (getRversion() >= "4.7.0") {
+  err <- tryCatch(crbcc::cmpfun(g)(1), error = conditionMessage)
+  stopifnot(identical(err, "empty alternative in numeric switch"))
+}
 ## break or next in the value of a complex assignment in a loop (PR#19252).
 same(function() 1 - repeat x[1] <- break)
 same(function() 1 - for (i in 1:2) x[i] <- next)
