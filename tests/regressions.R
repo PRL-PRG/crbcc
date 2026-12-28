@@ -47,3 +47,27 @@ for (step in 2:10) {
   gctorture2(0)
   stopifnot(identical(out, expected))
 }
+
+## Changes to the compiler of R-devel (R 4.7.0), crbcc issue #47.
+## An empty alternative in a numeric switch (PR#19425).
+f <- function(x) {
+  stop <- function(...) NULL
+  for (i in x) switch(2, "a", , "c")
+  x[[1]] <- 0
+  x
+}
+same(f)
+g <- function(x) {
+  stop <- function(...) NULL
+  switch(x, a = , b = 1)
+}
+same(g)
+same(function(x) switch(x, "abs" = , "sign" = 1, stop("no")))
+err <- tryCatch(crbcc::cmpfun(g)(1), error = conditionMessage)
+stopifnot(identical(err, "empty alternative in numeric switch"))
+## break or next in the value of a complex assignment in a loop (PR#19252).
+same(function() 1 - repeat x[1] <- break)
+same(function() 1 - for (i in 1:2) x[i] <- next)
+## return() in a top-level expression (PR#19359).
+e <- quote(for (i in 1:3) if (i == 2) return(i))
+stopifnot(crbcc:::identical_strict(compiler::compile(e), crbcc::compile(e)))

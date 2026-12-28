@@ -6,6 +6,7 @@
 
 #include <R.h>
 #include <Rinternals.h>
+#include <Rversion.h>
 #include <string.h>
 #include <ctype.h>
 #include <stdarg.h>
@@ -13,6 +14,16 @@
 #include <stdint.h>
 
 #include "hash.h"
+
+// The compiler of R 4.7.0 differs from that of R 4.6 in three places (see
+// RDEVEL_COMPILER below). crbcc has to give the bytecode of the compiler of
+// the R it is built for.
+// NOTE: once 4.7.0 becomes stable, bump R version dependency and remove this 
+#if R_VERSION >= R_Version(4, 7, 0)
+#define RDEVEL_COMPILER 1
+#else
+#define RDEVEL_COMPILER 0
+#endif
 
 #define END_OPCODES -1
 
@@ -3174,6 +3185,10 @@ SEXP compile(SEXP e, SEXP env, SEXP options, SEXP srcref) {
   Arena arena = { NULL, 0 };
   CompilerEnv *cenv = make_cenv(&arena, env);
   CompilerContext *cntxt = make_toplevel_ctx(&arena, cenv, options);
+#if RDEVEL_COMPILER
+  // e is not a function body: return() has to use RETURNJMP (PR#19359)
+  cntxt->need_return_jmp = true;
+#endif
 
   add_cenv_vars(&arena, cenv, find_locals_list(R_NilValue, e, cntxt));
 
@@ -3234,6 +3249,7 @@ void R_init_crbcc(DllInfo *dll) {
 
   R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
+  R_forceSymbols(dll, TRUE);
 
   R_TrueValue = Rf_ScalarLogical(1);
   R_FalseValue = Rf_ScalarLogical(0);
@@ -4413,7 +4429,13 @@ bool cmp_complex_assign(SEXP symbol, SEXP lhs, SEXP value, bool superAssign, Cod
     PUTCODE(INCLNKSTK_OP);
 
   // Compile the value to be assigned
+#if RDEVEL_COMPILER
+  // Below the top level, INCLNKSTK has put a value on the stack, so break
+  // or next in the value cannot be a GOTO (PR#19252)
+  CompilerContext *ncntxt = cntxt->toplevel ? make_non_tail_call_ctx(cntxt) : make_arg_ctx(cntxt);
+#else
   CompilerContext *ncntxt = make_non_tail_call_ctx(cntxt);
+#endif
   cmp(value, cb, ncntxt, false, true);
 
   // Prepare constant for the symbol and emit start of assignment
@@ -5612,10 +5634,19 @@ bool inline_switch(SEXP e, CodeBuffer *cb, CompilerContext *cntxt) {
     if (any_miss) {
 
       PUTLABEL(miss_label);
+#if RDEVEL_COMPILER
+      // switch(1, ) signals the error; a user-defined stop() might return
+      // (PR#19425)
+      SEXP one = PROTECT(Rf_ScalarReal(1));
+      SEXP miss_call = PROTECT(Rf_lang3(Rf_install("switch"), one, R_MissingArg));
+      cmp_special(miss_call, cb, cntxt);
+      UNPROTECT(2); //one, miss_call
+#else
       SEXP inner = PROTECT(Rf_mkString("empty alternative in numeric switch"));
       SEXP stop_call = PROTECT(Rf_lang2(Rf_install("stop"), inner));
       cmp(stop_call, cb, cntxt, false, true);
       UNPROTECT(2); //inner, stop_call
+#endif
     }
 
     PUTLABEL(default_label);
