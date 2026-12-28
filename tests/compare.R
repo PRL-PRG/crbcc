@@ -16,9 +16,13 @@ PACKAGES_RECOMMENDED = c(
   "foreign", "lattice", "mgcv", "nlme", "nnet", "rpart", "spatial", "survival"
 )
 
-# Define corpus here, using a
-# lightweight test for CRAN
-PACKAGES <- unique(c(PACKAGES_CRAN, PACKAGES_BASE, PACKAGES_RECOMMENDED))
+# The whole corpus takes minutes, too long for CRAN. It runs only with
+# NOT_CRAN=true, which CI and devtools set; on CRAN only PACKAGES_CRAN.
+if (identical(Sys.getenv("NOT_CRAN"), "true")) {
+  PACKAGES <- unique(c(PACKAGES_CRAN, PACKAGES_BASE, PACKAGES_RECOMMENDED))
+} else {
+  PACKAGES <- PACKAGES_CRAN
+}
 
 OPTIONS = list(
   optimize=2
