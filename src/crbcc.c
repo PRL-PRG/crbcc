@@ -2919,12 +2919,18 @@ int cb_putconst(CodeBuffer *cb, SEXP item) {
 static void stop_missing_fun(const char *gnur_call) {
   SEXP text = PROTECT(Rf_mkString(gnur_call));
   SEXP call = PROTECT(Rf_eval(PROTECT(Rf_lang2(Rf_install("str2lang"), text)), R_BaseEnv));
-  SEXP cond = PROTECT(Rf_allocVector(VECSXP, 2));
+  // R 4.7.0 adds the field name, the symbol of the missing argument
+  int n = RDEVEL_COMPILER ? 3 : 2;
+  SEXP cond = PROTECT(Rf_allocVector(VECSXP, n));
   SET_VECTOR_ELT(cond, 0, Rf_mkString("argument \"fun\" is missing, with no default"));
   SET_VECTOR_ELT(cond, 1, call);
-  SEXP names = PROTECT(Rf_allocVector(STRSXP, 2));
+  SEXP names = PROTECT(Rf_allocVector(STRSXP, n));
   SET_STRING_ELT(names, 0, Rf_mkChar("message"));
   SET_STRING_ELT(names, 1, Rf_mkChar("call"));
+  if (n == 3) {
+    SET_VECTOR_ELT(cond, 2, Rf_install("fun"));
+    SET_STRING_ELT(names, 2, Rf_mkChar("name"));
+  }
   Rf_setAttrib(cond, R_NamesSymbol, names);
   SEXP class = PROTECT(Rf_allocVector(STRSXP, 4));
   SET_STRING_ELT(class, 0, Rf_mkChar("getvarError"));
