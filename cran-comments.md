@@ -19,6 +19,14 @@ changes of 0.2.0 (see NEWS.md):
   only when the user calls enable_r_cmd_install_hook().
 * A vignette, and faster compilation.
 
+## The R CMD INSTALL hook
+
+enable_r_cmd_install_hook() is opt-in: it only sets R_PROFILE_USER for the R
+processes that the user starts afterwards. The profile makes R CMD INSTALL in
+those processes compile with crbcc, by replacing compiler's tryCmpfun there.
+It never changes the running session, and enable_r_cmd_install_hook(FALSE)
+restores R_PROFILE_USER. Nothing in the package enables the hook by itself.
+
 ## Reverse dependencies
 
 There are no reverse dependencies.
